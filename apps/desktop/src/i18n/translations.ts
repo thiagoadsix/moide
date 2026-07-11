@@ -38,6 +38,10 @@ const en: Dict = {
   'workspace.form.notARepo': 'Not a git repository yet.',
   'workspace.form.initRepo': 'Initialize git repo here',
   'workspace.form.branchInUse': 'This branch is already in use by another workspace.',
+  'workspace.error.branchCheckedOutHere':
+    'Can\'t create a workspace for "{{branch}}" — that\'s the branch already checked out in "{{repoName}}" itself. Pick a different branch.',
+  'workspace.error.branchCheckedOutElsewhere':
+    'Can\'t create a workspace for "{{branch}}" — it\'s already checked out at {{path}}. Pick a different branch, or remove that workspace first.',
   'workspace.form.branchingFrom': 'Creating a child workspace of {{branch}}.',
   'workspace.form.baseBranchLocked': "Base branch is locked to the parent workspace's branch.",
   'workspace.form.submit': 'Create workspace',
@@ -117,6 +121,10 @@ const ptBR: Dict = {
   'workspace.form.notARepo': 'Ainda não é um repositório git.',
   'workspace.form.initRepo': 'Inicializar repositório git aqui',
   'workspace.form.branchInUse': 'Esta branch já está em uso por outro workspace.',
+  'workspace.error.branchCheckedOutHere':
+    'Não é possível criar um workspace para "{{branch}}" — essa é a branch já em uso no próprio "{{repoName}}". Escolha outra branch.',
+  'workspace.error.branchCheckedOutElsewhere':
+    'Não é possível criar um workspace para "{{branch}}" — ela já está em uso em {{path}}. Escolha outra branch ou remova esse workspace primeiro.',
   'workspace.form.branchingFrom': 'Criando um workspace filho de {{branch}}.',
   'workspace.form.baseBranchLocked': 'A branch base está travada na branch do workspace pai.',
   'workspace.form.submit': 'Criar workspace',

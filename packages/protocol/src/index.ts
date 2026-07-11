@@ -282,7 +282,12 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('error'),
     requestId: z.string().optional(),
     code: z.string(),
+    /** English fallback for codes the UI has no translated copy for. */
     message: z.string(),
+    /** Interpolation values for the UI's own translated copy of known error
+     * codes (see `translations.ts`) — the daemon doesn't know the user's
+     * locale, so it can't localize `message` itself. */
+    params: z.record(z.string(), z.string()).optional(),
   }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

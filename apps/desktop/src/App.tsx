@@ -58,6 +58,13 @@ export default function App() {
   };
   const [lastError, setLastError] = useState<string | null>(null);
   const [lastErrorCode, setLastErrorCode] = useState<string | null>(null);
+  /** Raw interpolation values for `lastErrorCode`'s translated copy — kept
+   * separate from a pre-translated string so the banner can re-translate
+   * itself if the user switches language while it's still showing, instead
+   * of freezing in whatever locale was active when the error arrived. */
+  const [lastErrorParams, setLastErrorParams] = useState<Record<string, string> | undefined>(
+    undefined,
+  );
   const [branches, setBranches] = useState<string[]>([]);
 
   const refreshWorkspaces = () => {
@@ -141,8 +148,14 @@ export default function App() {
           setProjects((prev) => prev.filter((p) => p.id !== msg.projectId));
           break;
         case 'error': {
+          // `msg.message` is an English fallback for codes with no
+          // translated copy (see `ERROR_TRANSLATION_KEYS` in Sidebar.tsx) —
+          // kept raw here, not translated, so the banner re-renders in
+          // whatever locale is active right now rather than freezing in
+          // whichever one was active when the error arrived.
           setLastError(msg.message);
           setLastErrorCode(msg.code);
+          setLastErrorParams(msg.params);
           const resolve = msg.requestId ? pendingCreates.current.get(msg.requestId) : undefined;
           if (resolve && msg.requestId) {
             pendingCreates.current.delete(msg.requestId);
@@ -323,7 +336,7 @@ export default function App() {
   return (
     <TooltipProvider>
       <SidebarProvider
-        className="h-full w-full flex-col"
+        className="h-full w-full flex-col overflow-hidden rounded-[12px] bg-background"
         style={{ '--sidebar-width': '300px' } as React.CSSProperties}
       >
         <TitleBar />
@@ -349,6 +362,7 @@ export default function App() {
             isTauri={isTauriEnv()}
             lastError={lastError}
             lastErrorCode={lastErrorCode}
+            lastErrorParams={lastErrorParams}
             branches={branches}
             onSelect={selectSession}
             onCreateWorkspace={createWorkspace}

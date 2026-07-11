@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   APP_DIR_NAME,
@@ -106,6 +113,39 @@ const chevronClass = (collapsed: boolean) =>
     collapsed ? '-rotate-180 text-dim' : '-rotate-90 text-foreground',
   );
 
+/** Daemon error codes with a translated, richly formatted rendering below —
+ * every other code falls back to `lastError`'s raw English text as-is. */
+const ERROR_TRANSLATION_KEYS: Record<string, string> = {
+  branch_checked_out_here: 'workspace.error.branchCheckedOutHere',
+  branch_checked_out_elsewhere: 'workspace.error.branchCheckedOutElsewhere',
+};
+
+/** Splits a `{{placeholder}}` template into text/bold-value nodes instead of
+ * flattening it into one plain string — `vars`' values (a branch name, a
+ * path, ...) are the part worth calling out at a glance, so they're the part
+ * that gets emphasized; the surrounding sentence stays regular weight. Takes
+ * the *raw* template (call `t(key)` with no `vars`, per `I18nProvider`, to
+ * get it un-interpolated) so this — not `t` — controls the interpolation. */
+function renderRichMessage(template: string, vars: Record<string, string> | undefined): ReactNode {
+  if (!vars) return template;
+  const parts: React.ReactNode[] = [];
+  const re = /\{\{(\w+)\}\}/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(template)) !== null) {
+    if (match.index > lastIndex) parts.push(template.slice(lastIndex, match.index));
+    const value = vars[match[1]] ?? match[0];
+    parts.push(
+      <strong key={match.index} className="font-semibold">
+        {value}
+      </strong>,
+    );
+    lastIndex = re.lastIndex;
+  }
+  parts.push(template.slice(lastIndex));
+  return parts;
+}
+
 /** Strips control characters and trims — the rename field's value ends up
  * literally typed into a live PTY (see `App.tsx`'s `onRenameSession`), so a
  * stray `\n`/`\r` in it would inject extra keystrokes beyond the rename
@@ -150,8 +190,13 @@ interface Props {
   isTauri: boolean;
   lastError: string | null;
   /** Error code alongside `lastError` — specifically checked for
-   * `not_a_repo` to offer the inline "initialize it?" prompt. */
+   * `not_a_repo` to offer the inline "initialize it?" prompt, and for
+   * `ERROR_TRANSLATION_KEYS` entries to render a translated, richly
+   * formatted message instead of `lastError`'s raw English fallback. */
   lastErrorCode: string | null;
+  /** Interpolation values for `lastErrorCode`'s translated copy — see
+   * `ERROR_TRANSLATION_KEYS`. */
+  lastErrorParams?: Record<string, string>;
   /** Local branches of the currently-typed repo path, for the base-branch
    * datalist — refreshed as the user edits/browses to a repo. */
   branches: string[];
@@ -191,9 +236,18 @@ export function Sidebar(props: Props) {
     isTauri,
     lastError,
     lastErrorCode,
+    lastErrorParams,
     branches,
   } = props;
   const { locale, setLocale, t } = useI18n();
+
+  // Recomputed on every render (including a locale switch, since `t` is a
+  // new function reference from `useI18n()` whenever `locale` changes) —
+  // never cached in state, so the banner can't freeze in a stale language.
+  const errorTranslationKey = lastErrorCode ? ERROR_TRANSLATION_KEYS[lastErrorCode] : undefined;
+  const errorContent = errorTranslationKey
+    ? renderRichMessage(t(errorTranslationKey), lastErrorParams)
+    : lastError;
 
   const [formOpen, setFormOpen] = useState(false);
   const [repoPath, setRepoPath] = useState(() => localStorage.getItem(LAST_REPO_STORAGE_KEY) ?? '');
@@ -1016,8 +1070,8 @@ export function Sidebar(props: Props) {
 
         <SidebarFooter>
           {lastError && lastErrorCode !== 'not_a_repo' ? (
-            <p className="m-0 block rounded-sm border border-border bg-muted px-[9px] py-[7px] text-xs text-foreground [animation:banner-in_180ms_ease] motion-reduce:[animation:none]">
-              {lastError}
+            <p className="m-0 block break-words rounded-sm border border-destructive/40 bg-destructive/10 px-[9px] py-[7px] text-xs leading-[1.45] font-medium text-destructive [animation:banner-in_180ms_ease] motion-reduce:[animation:none]">
+              {errorContent}
             </p>
           ) : null}
           {!isTauri ? (

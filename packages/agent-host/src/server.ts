@@ -92,7 +92,8 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
         } catch (err) {
           const requestId = 'requestId' in parsed.data ? parsed.data.requestId : undefined;
           if (err instanceof SessionError || err instanceof WorkspaceError || err instanceof ProjectError) {
-            send({ type: 'error', requestId, code: err.code, message: err.message });
+            const params = err instanceof WorkspaceError ? err.params : undefined;
+            send({ type: 'error', requestId, code: err.code, message: err.message, params });
           } else {
             send({
               type: 'error',

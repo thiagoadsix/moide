@@ -11,6 +11,9 @@ export class WorkspaceError extends Error {
   constructor(
     public code: string,
     message: string,
+    /** Interpolation values for the UI's translated copy of this code — see
+     * `params` on the `error` protocol message. */
+    public params?: Record<string, string>,
   ) {
     super(message);
     this.name = 'WorkspaceError';
@@ -221,9 +224,26 @@ export class WorkspaceManager {
     // is a clear message instead of a raw git stack trace.
     const existingWorktree = await git.findWorktreeForBranch(bin, repoPath, branch);
     if (existingWorktree) {
+      // The common case: `branch` is whatever the repo's root folder itself
+      // has checked out (e.g. cloning a repo checks out "main" there by
+      // default) — naming the folder is more useful here than its full path,
+      // and there's no "other workspace" to point at. Anything else is a
+      // genuinely separate worktree (another moIDE workspace, or one the
+      // user made by hand), where the path is the useful part. Split into
+      // two codes (rather than one code + a boolean) so the UI can pick a
+      // fully translated message per case — see `params` on `WorkspaceError`.
+      if (existingWorktree === repoPath) {
+        const repoName = path.basename(repoPath);
+        throw new WorkspaceError(
+          'branch_checked_out_here',
+          `Can't create a workspace for "${branch}" — that's the branch already checked out in "${repoName}" itself. Pick a different branch.`,
+          { branch, repoName },
+        );
+      }
       throw new WorkspaceError(
-        'branch_checked_out',
-        `Branch "${branch}" is already checked out at ${existingWorktree}.`,
+        'branch_checked_out_elsewhere',
+        `Can't create a workspace for "${branch}" — it's already checked out at ${existingWorktree}. Pick a different branch, or remove that workspace first.`,
+        { branch, path: existingWorktree },
       );
     }
 

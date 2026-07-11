@@ -18,12 +18,14 @@
         "minWidth": 900,
         "minHeight": 600,
         "decorations": false,
+        "transparent": true,
         "dragDropEnabled": false
       }
     ],
     "security": {
       "csp": null
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,

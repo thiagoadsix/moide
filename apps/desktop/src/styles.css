@@ -44,7 +44,12 @@ body,
 }
 
 body {
-  background: var(--page-bg);
+  /* Transparent, not `--page-bg` — the OS window itself is transparent
+   * (see `transparent: true` in tauri.conf.json, needed for a rounded
+   * window shape) and the app's root wrapper carries the actual opaque
+   * background + `border-radius` instead, so the four corners the rounded
+   * rect doesn't cover show the desktop through, not a square of color. */
+  background: transparent;
   color: var(--text);
   font-family: var(--ui);
   font-size: 14px;
