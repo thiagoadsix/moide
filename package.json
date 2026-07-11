@@ -1,0 +1,27 @@
+{
+  "name": "moide",
+  "private": true,
+  "version": "0.1.0",
+  "description": "IDE desktop multi-OS para agentes de terminal (Claude Code primeiro) — Tauri 2 + Node/TS daemon + tmux/pty",
+  "scripts": {
+    "postinstall": "node scripts/generate-app-config.mjs",
+    "sync-app-config": "node scripts/generate-app-config.mjs",
+    "predev": "node scripts/generate-app-config.mjs",
+    "dev": "pnpm --filter @moide/desktop dev",
+    "pretauri": "node scripts/generate-app-config.mjs",
+    "tauri": "pnpm --filter @moide/desktop exec tauri",
+    "predaemon": "node scripts/generate-app-config.mjs",
+    "daemon": "pnpm --filter @moide/agent-host dev",
+    "pretypecheck": "node scripts/generate-app-config.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "prebuild": "node scripts/generate-app-config.mjs",
+    "build": "pnpm --filter @moide/desktop exec tauri build"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,74 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { APP_DIR_NAME, DAEMON_INFO_FILE, type DaemonInfo } from '@moide/protocol';
+
+/**
+ * Diretório de configuração por SO. PRECISA espelhar `dirs::config_dir()`
+ * usado no lado Rust (apps/desktop/src-tauri/src/lib.rs):
+ *   - Linux  : $XDG_CONFIG_HOME ou ~/.config
+ *   - macOS  : ~/Library/Application Support
+ *   - Windows: %APPDATA% (Roaming)
+ */
+export function configDir(): string {
+  const home = os.homedir();
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), APP_DIR_NAME);
+  }
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', APP_DIR_NAME);
+  }
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), APP_DIR_NAME);
+}
+
+export function daemonInfoPath(): string {
+  return path.join(configDir(), DAEMON_INFO_FILE);
+}
+
+export function writeDaemonInfo(info: DaemonInfo): string {
+  const dir = configDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const file = daemonInfoPath();
+  fs.writeFileSync(file, JSON.stringify(info, null, 2));
+  try {
+    fs.chmodSync(file, 0o600); // token só legível pelo usuário (no-op no Windows)
+  } catch {
+    // Windows não suporta chmod POSIX — ACL do perfil do usuário já cobre
+  }
+  return file;
+}
+
+export function removeDaemonInfo(): void {
+  try {
+    fs.unlinkSync(daemonInfoPath());
+  } catch {
+    // arquivo já removido
+  }
+}
+
+const WORKSPACES_FILE = 'workspaces.json';
+const PROJECTS_FILE = 'projects.json';
+
+export function workspacesFilePath(): string {
+  return path.join(configDir(), WORKSPACES_FILE);
+}
+
+export function projectsFilePath(): string {
+  return path.join(configDir(), PROJECTS_FILE);
+}
+
+/** Best-effort JSON read: a missing file, unreadable file, or malformed
+ * JSON all just fall back to `fallback` — the caller shouldn't have to tell
+ * "never written yet" apart from "corrupted somehow". */
+export function readJsonFile<T>(filePath: string, fallback: T): T {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeJsonFile(filePath: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+}

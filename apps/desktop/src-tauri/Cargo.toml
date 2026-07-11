@@ -1,0 +1,23 @@
+[package]
+name = "moide"
+version = "0.1.0"
+description = "Cockpit desktop para agentes de terminal"
+edition = "2021"
+
+# Renaming the app? Display name/config dir: edit app.config.json (root).
+# npm scope + this crate name: run `node scripts/rename-scope.mjs <name>`.
+
+[lib]
+name = "moide_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+tauri-plugin-dialog = "2"

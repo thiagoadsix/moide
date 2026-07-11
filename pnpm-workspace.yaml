@@ -1,0 +1,11 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# esbuild (usado por vite e tsx) precisa rodar o postinstall.
+# `allowBuilds` é o formato do pnpm 11+; `onlyBuiltDependencies` cobre o pnpm 10.
+allowBuilds:
+  esbuild: true
+
+onlyBuiltDependencies:
+  - esbuild

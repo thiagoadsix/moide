@@ -1,0 +1,1171 @@
+/* ---------------------------------------------------------------------------
+ * moIDE — neutral theme, inset sidebar layout (shadcn "sidebar-08"-style):
+ * the sidebar is a rounded floating card set into a darker page background,
+ * with icon-led nav groups and a pinned footer. Grayscale palette throughout
+ * — no hue accents, status conveyed by lightness/opacity, not color.
+ * ------------------------------------------------------------------------- */
+
+:root {
+  --page-bg: #0a0a0b;
+  --bg: #18181a;
+  --bg-raised: #1e1e21;
+  --bg-inset: #131315;
+  --line: #2c2c30;
+  --text: #e8e8ea;
+  --muted: #8a8a90;
+  --dim: #5a5a60;
+  --accent: #e8e8ea;
+  --accent-ink: #18181a;
+
+  --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+  --ui: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--page-bg);
+  color: var(--text);
+  font-family: var(--ui);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* App shell ---------------------------------------------------------------
+ * Custom title bar (native decorations disabled) on top, sidebar below —
+ * inset as a rounded floating card. */
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 36px;
+  padding: 0 8px;
+  background: var(--page-bg);
+  user-select: none;
+}
+
+.titlebar-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 50%;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.titlebar-controls-trailing {
+  margin-left: auto;
+}
+
+.titlebar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.titlebar-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.titlebar-btn:hover {
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.titlebar-btn-close:hover {
+  background: var(--bg-inset);
+  color: var(--text);
+}
+
+.layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 10px;
+  gap: 10px;
+  background: var(--page-bg);
+}
+
+.sidebar {
+  position: relative;
+  width: 300px;
+  flex: none;
+  overflow: hidden;
+  transition: width 150ms ease;
+}
+
+.sidebar.collapsed {
+  width: 0;
+}
+
+.sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  height: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px -12px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 120ms ease;
+}
+
+.sidebar.collapsed .sidebar-inner {
+  opacity: 0;
+}
+
+/* Header ------------------------------------------------------------------ */
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 14px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  transition: padding 150ms ease;
+}
+
+.brand-glyph {
+  flex: none;
+  font-size: 18px;
+  border-radius: 6px;
+  padding: 5px 7px;
+  line-height: 1;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+}
+
+.brand-text {
+  flex: 1;
+  min-width: 0;
+  max-width: 600px;
+  margin-left: 10px;
+  opacity: 1;
+  overflow: hidden;
+  transition: opacity 150ms ease, max-width 150ms ease, margin-left 150ms ease;
+}
+
+.brand h1,
+.brand-text h1,
+.brand-text p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brand-text h1 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.brand-text p {
+  margin: 1px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Nav --------------------------------------------------------------------- */
+
+.sidebar-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 14px 10px;
+}
+
+.nav-group {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.nav-group-grow {
+  flex: 1;
+  min-height: 0;
+}
+
+.nav-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.nav-group-label svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  opacity: 0.75;
+}
+
+/* Status dots ------------------------------------------------------------ */
+
+.lamp {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--dim);
+  margin-right: 8px;
+  flex: none;
+  vertical-align: baseline;
+  transition: background-color 200ms ease, box-shadow 200ms ease;
+}
+
+.status-avatar .lamp {
+  margin-right: 0;
+}
+
+.lamp.running {
+  background: var(--text);
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--text) 40%, transparent);
+  animation: lamp-pulse 2.4s ease-in-out infinite;
+}
+
+.lamp.exited {
+  background: var(--dim);
+}
+
+@keyframes lamp-pulse {
+  50% {
+    box-shadow: 0 0 2px 0 transparent;
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp.running {
+    animation: none;
+  }
+}
+
+/* Field --------------------------------------------------------------- */
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 7px 9px;
+  font-size: 12.5px;
+}
+
+.field input::placeholder {
+  color: var(--dim);
+}
+
+.field input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Combobox — custom popover, never the OS-native <datalist> listbox ---- */
+
+.combobox {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.combobox-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px -12px rgba(0, 0, 0, 0.6);
+}
+
+.combobox-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 6px 9px;
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.combobox-option:hover,
+.combobox-option.highlighted {
+  background: var(--bg-inset);
+}
+
+.field-browse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.field-browse-btn:hover {
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.field-browse-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Nav items (session-creation actions) -------------------------------- */
+
+.nav-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  padding: 7px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-item:hover:not(:disabled) {
+  background: var(--bg-raised);
+}
+
+.nav-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.nav-item-icon {
+  flex: none;
+  opacity: 0.75;
+}
+
+.nav-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-item-meta {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  opacity: 0.6;
+  font-weight: 400;
+}
+
+.hint {
+  margin: 4px 4px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* Session list — nested under the "Sessions" group ---------------------- */
+
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding-left: 5px;
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-empty {
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 4px 8px;
+}
+
+/* Projects — group workspaces by the repo they belong to ----------------- */
+
+.workspace-project-block + .workspace-project-block {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.workspace-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.workspace-project:hover {
+  background: var(--bg-raised);
+}
+
+.workspace-project svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.75;
+}
+
+/* Collapse chevrons — project headers and parent workspace rows -------- */
+
+.workspace-node-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0 -2px 0 0;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.workspace-node-toggle:hover,
+.workspace-project:hover .chevron {
+  color: var(--text);
+}
+
+.chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--dim);
+  transition: transform 150ms ease, color 150ms ease;
+}
+
+/* Collapsed = pointing at the row it'll reveal (right); expanded = pointing
+ * down at the subtree already showing below — the standard disclosure-
+ * triangle convention, and the two states get distinct color weight (not
+ * just rotation) so which is which reads at a glance.
+ *
+ * Collapsed uses -180deg, not the visually-equivalent +180deg: CSS
+ * transitions animate the literal numeric value, and -90deg (expanded) is
+ * only 90deg away from -180deg but a full 270deg away from +180deg — using
+ * +180 here made every toggle spin the long way around instead of a clean
+ * quarter-turn. */
+.chevron-collapsed {
+  transform: rotate(-180deg);
+}
+
+.chevron-expanded {
+  transform: rotate(-90deg);
+  color: var(--text);
+}
+
+.workspace-project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.workspace-project .row-x {
+  opacity: 1;
+}
+
+.workspace-project-empty {
+  margin: 0;
+  padding: 2px 8px 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.workspace-project-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.session-row:hover {
+  background: var(--bg-raised);
+}
+
+.session-row.selected {
+  background: var(--bg-inset);
+  border-color: var(--line);
+}
+
+.session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* Child workspaces — nested under the row they were branched off from ---- */
+
+.session-sublist {
+  list-style: none;
+  margin: 2px 0 0 12px;
+  padding-left: 8px;
+  border-left: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.workspace-tree-connector {
+  flex: none;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.row-x {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.session-row:hover .row-x,
+.session-row.selected .row-x,
+.workspace-session-row:hover .row-x,
+.workspace-session-row.selected .row-x {
+  opacity: 1;
+}
+
+/* Sessions — nested under the workspace they run in, any number of them -- */
+
+.workspace-session-list {
+  list-style: none;
+  margin: 2px 0 0 24px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.workspace-session-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+}
+
+.workspace-session-row:hover {
+  background: var(--bg-raised);
+}
+
+.workspace-session-row.selected {
+  background: var(--bg-inset);
+  border-color: var(--line);
+}
+
+.workspace-session-add-row {
+  padding: 0 8px;
+}
+
+.workspace-session-add {
+  background: none;
+  border: none;
+  padding: 3px 0;
+  color: var(--dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workspace-session-add:hover {
+  color: var(--text);
+}
+
+.workspace-session-add-picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.workspace-session-add-picker .nav-item {
+  width: auto;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.row-x:hover {
+  color: var(--text);
+  background: var(--line);
+}
+
+/* Footer -------------------------------------------------------------- */
+
+.sidebar-footer {
+  flex: none;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+  transition: padding 150ms ease;
+}
+
+.footer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  max-height: 28px;
+  opacity: 1;
+  overflow: hidden;
+  transition: opacity 150ms ease, max-height 150ms ease, padding 150ms ease;
+}
+
+.footer-row-icon {
+  display: flex;
+  flex: none;
+}
+
+.footer-row-icon svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.75;
+}
+
+.footer-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.locale-switch {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.locale-btn {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease,
+    transform 120ms ease;
+}
+
+.locale-btn:hover {
+  color: var(--text);
+  border-color: var(--dim);
+}
+
+.locale-btn:active {
+  transform: scale(0.92);
+}
+
+.locale-btn.active {
+  background: var(--bg-inset);
+  color: var(--text);
+  border-color: var(--dim);
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  transition: padding 150ms ease;
+}
+
+.status-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+
+.status-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+  max-width: 400px;
+  margin-left: 10px;
+  opacity: 1;
+  overflow: hidden;
+  transition: opacity 150ms ease, max-width 150ms ease, margin-left 150ms ease;
+}
+
+.status-label,
+.status-port {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-label {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.status-port {
+  font-size: 10.5px;
+}
+
+/* Locale switch — text remounts (React `key={locale}`) trigger this fade
+ * whenever the displayed string actually changes language. */
+
+.i18n-fade {
+  animation: i18n-fade-in 160ms ease;
+}
+
+@keyframes i18n-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .i18n-fade {
+    animation: none;
+  }
+}
+
+.error-banner {
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  margin: 0 !important;
+  font-size: 12px;
+  display: block !important;
+  animation: banner-in 180ms ease;
+}
+
+@keyframes banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .error-banner {
+    animation: none;
+  }
+}
+
+/* Workspace creation form -------------------------------------------------- */
+
+.workspace-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-inset);
+}
+
+.workspace-form-parent-hint {
+  margin: 0 0 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+
+.workspace-adapter-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item-selected {
+  background: var(--bg-raised);
+  border-color: var(--dim);
+}
+
+.nav-item-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.nav-item-primary:hover:not(:disabled) {
+  background: #f4f4f5;
+  border-color: #f4f4f5;
+}
+
+.nav-item-primary:disabled {
+  opacity: 0.4;
+}
+
+.workspace-init-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+
+.workspace-init-prompt p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workspace-init-prompt .nav-item {
+  width: auto;
+  justify-content: center;
+}
+
+.workspace-form-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.workspace-form-actions .nav-item {
+  width: auto;
+  flex: 1;
+  justify-content: center;
+}
+
+/* Workspace status badges — session-row children -------------------------- */
+
+.workspace-badge {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-raised);
+}
+
+.workspace-dirty {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.workspace-flag {
+  display: flex;
+  align-items: center;
+  flex: none;
+  color: var(--muted);
+}
+
+.workspace-flag svg {
+  width: 12px;
+  height: 12px;
+}
+
+.workspace-flag-rebasing {
+  color: var(--text);
+  animation: lamp-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-flag-rebasing {
+    animation: none;
+  }
+}
+
+.workspace-badge-btn {
+  border: none;
+  cursor: pointer;
+}
+
+.workspace-badge-btn:hover {
+  background: var(--line);
+  color: var(--text);
+}
+
+.workspace-flag-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.workspace-flag-btn:hover {
+  color: var(--text);
+}
+
+.workspace-conflict-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+
+.workspace-conflict-panel p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.workspace-conflict-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.workspace-conflict-file {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Panel — restored session view -------------------------------------------- */
+
+.panel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px -12px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.panel-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-title strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-status {
+  flex: none;
+  font-size: 11px;
+}
+
+.panel-btn {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.panel-btn:hover {
+  background: var(--bg-raised);
+  border-color: var(--dim);
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-inset);
+  padding: 10px 4px 10px 12px;
+}
+
+.terminal-host .xterm {
+  height: 100%;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  padding: 24px;
+  color: var(--muted);
+}
+
+.empty h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.empty p {
+  margin: 0;
+  font-size: 12.5px;
+  max-width: 320px;
+  line-height: 1.5;
+}
