@@ -46,6 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
+import { Button } from './ui/button';
 import { Label } from './ui/label';
 import {
   Sidebar as SidebarRoot,
@@ -61,14 +62,11 @@ import {
   SidebarRail,
   SidebarSeparator,
 } from './ui/sidebar';
-import {
-  ChevronLeftIcon,
-  FolderIcon,
-  GitBranchIcon,
-  GlobeIcon,
-  PencilIcon,
-  PlusIcon,
-} from './icons';
+import { FolderIcon, PencilIcon } from './icons';
+import { ChevronLeftIcon } from './ui/chevron-left';
+import { GitBranchIcon, type GitBranchIconHandle } from './ui/git-branch';
+import { EarthIcon } from './ui/earth';
+import { PlusIcon, type PlusIconHandle } from './ui/plus';
 import { Lamp } from './Lamp';
 import { generateRandomName } from '../lib/random-name';
 import { cn } from '../lib/utils';
@@ -82,7 +80,7 @@ const fieldClass = 'flex items-center gap-1.5';
 const fieldInputClass =
   'w-full min-w-0 flex-1 rounded-sm border border-border bg-muted px-[9px] py-[7px] text-[12.5px] text-foreground placeholder:text-dim disabled:cursor-not-allowed disabled:opacity-[0.55]';
 const fieldBrowseBtnClass =
-  'flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border border-border bg-muted text-muted-foreground transition-colors duration-[120ms] ease hover:bg-card hover:text-foreground';
+  'flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border border-border bg-muted text-muted-foreground transition-colors duration-[120ms] ease hover:bg-card hover:text-foreground dark:hover:bg-card dark:bg-muted';
 const navItemBase =
   'flex w-full cursor-pointer items-center gap-2 rounded-sm border border-transparent bg-transparent px-2 py-[7px] text-left text-[13px] font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-40 enabled:hover:bg-sidebar-accent';
 const navItemSelected = 'border-dim bg-sidebar-accent';
@@ -90,7 +88,7 @@ const navItemPrimary =
   'border-primary bg-primary text-primary-foreground enabled:hover:border-[#f4f4f5] enabled:hover:bg-[#f4f4f5] disabled:opacity-40';
 const navItemLabelClass = 'min-w-0 flex-1 truncate';
 const rowXBase =
-  'cursor-pointer rounded-[4px] border-0 bg-transparent px-[5px] py-0.5 text-[15px] leading-none text-muted-foreground hover:bg-border hover:text-foreground';
+  'cursor-pointer rounded-[4px] border-0 bg-transparent px-[5px] py-0.5 text-[15px] leading-none text-muted-foreground hover:bg-border hover:text-foreground dark:hover:bg-border';
 /** Default: hidden until the row it lives in (`group/row`) is hovered, or
  * the row is already selected — `isSelected` is a plain prop, not a CSS
  * selector, since selection state is already tracked in React state. */
@@ -301,6 +299,7 @@ export function Sidebar(props: Props) {
   const [namingValue, setNamingValue] = useState('');
   const [autoNameChecked, setAutoNameChecked] = useState(false);
   const namingInputRef = useRef<HTMLInputElement>(null);
+  const newWorkspacePlusRef = useRef<PlusIconHandle>(null);
 
   useEffect(() => {
     if (pendingCreate) namingInputRef.current?.select();
@@ -521,6 +520,9 @@ export function Sidebar(props: Props) {
     const isRowSelected = Boolean(
       selectedId && workspaceSessions.some((s) => s.id === selectedId),
     );
+    // Plain closure var, not `useRef` — this function runs per row inside a
+    // loop, so a hook here would break the rules of hooks.
+    let conflictsIconHandle: GitBranchIconHandle | null = null;
     return (
       <SidebarMenuItem key={ws.id}>
         <div
@@ -545,7 +547,7 @@ export function Sidebar(props: Props) {
               toggleNode();
             }}
           >
-            <ChevronLeftIcon className={chevronClass(nodeCollapsed)} />
+            <ChevronLeftIcon size={14} className={chevronClass(nodeCollapsed)} />
           </button>
           {depth > 0 ? (
             <span className="flex-none text-xs leading-none text-dim" aria-hidden>
@@ -564,8 +566,10 @@ export function Sidebar(props: Props) {
                 e.stopPropagation();
                 setExpandedConflicts((cur) => (cur === ws.id ? null : ws.id));
               }}
+              onMouseEnter={() => conflictsIconHandle?.startAnimation()}
+              onMouseLeave={() => conflictsIconHandle?.stopAnimation()}
             >
-              <GitBranchIcon className="size-3" />
+              <GitBranchIcon ref={(handle) => { conflictsIconHandle = handle; }} size={12} />
               <span>{ws.conflicts.length}</span>
             </button>
           ) : (
@@ -594,7 +598,10 @@ export function Sidebar(props: Props) {
             <span className="size-1.5 flex-none rounded-full bg-dim" title={t('workspace.status.dirty')} />
           ) : null}
 
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
             className={rowXClass(isRowSelected)}
             title={t('workspace.action.branchOff')}
             onClick={(e) => {
@@ -603,8 +610,11 @@ export function Sidebar(props: Props) {
             }}
           >
             +
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
             className={rowXClass(isRowSelected)}
             title={t('workspace.action.sync', { branch: ws.baseBranch })}
             onClick={(e) => {
@@ -613,8 +623,11 @@ export function Sidebar(props: Props) {
             }}
           >
             ⟳
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
             className={rowXClass(isRowSelected)}
             title={t('workspace.action.remove')}
             onClick={(e) => {
@@ -623,7 +636,7 @@ export function Sidebar(props: Props) {
             }}
           >
             ×
-          </button>
+          </Button>
         </div>
         {expandedConflicts === ws.id ? (
           <div className="mt-0.5 mb-1 flex flex-col gap-1 rounded-sm border border-border bg-card p-2">
@@ -705,7 +718,10 @@ export function Sidebar(props: Props) {
                         <span className={sessionTitleClass}>{session.title}</span>
                       )}
                       {!isRenaming && canRename ? (
-                        <button
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
                           className={rowXClass(sessionSelected)}
                           title={t('session.action.rename')}
                           onClick={(e) => {
@@ -714,10 +730,13 @@ export function Sidebar(props: Props) {
                           }}
                         >
                           <PencilIcon className="size-3" />
-                        </button>
+                        </Button>
                       ) : null}
                       {!isRenaming && session.status !== 'running' ? (
-                        <button
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
                           className={rowXClass(sessionSelected)}
                           title={t('session.action.remove')}
                           onClick={(e) => {
@@ -726,7 +745,7 @@ export function Sidebar(props: Props) {
                           }}
                         >
                           ×
-                        </button>
+                        </Button>
                       ) : null}
                     </div>
                   </SidebarMenuSubItem>
@@ -748,14 +767,16 @@ export function Sidebar(props: Props) {
                         <span className={navItemLabelClass}>{a.label}</span>
                       </button>
                     ))}
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="xs"
                       className={rowXAlwaysVisibleClass}
                       title={t('workspace.form.cancel')}
                       onClick={() => setNewSessionPickerFor(null)}
                     >
                       ×
-                    </button>
+                    </Button>
                   </div>
                 ) : (
                   <button
@@ -801,7 +822,7 @@ export function Sidebar(props: Props) {
         <SidebarContent>
           <SidebarGroup className="flex min-h-0 flex-1 flex-col">
             <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
-              <GitBranchIcon className="size-3 flex-none opacity-60" />
+              <GitBranchIcon size={12} className="flex-none opacity-60" />
               <span>{t('workspace.group.label')}</span>
             </SidebarGroupLabel>
 
@@ -816,8 +837,10 @@ export function Sidebar(props: Props) {
                       return !v;
                     });
                   }}
+                  onMouseEnter={() => newWorkspacePlusRef.current?.startAnimation()}
+                  onMouseLeave={() => newWorkspacePlusRef.current?.stopAnimation()}
                 >
-                  <PlusIcon className="size-3.5 flex-none" />
+                  <PlusIcon ref={newWorkspacePlusRef} size={14} className="flex-none" />
                   <span className={navItemLabelClass}>{t('workspace.new.action')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -849,14 +872,16 @@ export function Sidebar(props: Props) {
                     spellCheck={false}
                   />
                   {isTauri ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="icon-sm"
                       className={fieldBrowseBtnClass}
                       title={t('workspace.form.browse')}
                       onClick={browseRepoPath}
                     >
                       <FolderIcon className="size-3.5" />
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
                 <div className={fieldClass}>
@@ -874,31 +899,52 @@ export function Sidebar(props: Props) {
                     <ComboboxContent>
                       <ComboboxEmpty>{t('workspace.form.branch.noMatches')}</ComboboxEmpty>
                       <ComboboxList>
-                        {(item: string) =>
-                          item === trimmedBranch && branchIsNew ? (
-                            <ComboboxItem key={item} value={item} className="text-foreground">
-                              <PlusIcon className="size-3.5 flex-none opacity-70" />
+                        {(item: string) => {
+                          if (item !== trimmedBranch || !branchIsNew) {
+                            return (
+                              <ComboboxItem key={item} value={item}>
+                                {item}
+                              </ComboboxItem>
+                            );
+                          }
+                          // Plain closure var, not `useRef` — this render
+                          // prop runs per list item, so a hook here would
+                          // break the rules of hooks.
+                          let createBranchIconHandle: PlusIconHandle | null = null;
+                          return (
+                            <ComboboxItem
+                              key={item}
+                              value={item}
+                              className="text-foreground"
+                              onMouseEnter={() => createBranchIconHandle?.startAnimation()}
+                              onMouseLeave={() => createBranchIconHandle?.stopAnimation()}
+                            >
+                              <PlusIcon
+                                ref={(handle) => {
+                                  createBranchIconHandle = handle;
+                                }}
+                                size={14}
+                                className="flex-none opacity-70"
+                              />
                               <span className="truncate">
                                 {t('workspace.form.branch.createNew', { branch: item })}
                               </span>
                             </ComboboxItem>
-                          ) : (
-                            <ComboboxItem key={item} value={item}>
-                              {item}
-                            </ComboboxItem>
-                          )
-                        }
+                          );
+                        }}
                       </ComboboxList>
                     </ComboboxContent>
                   </Combobox>
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="icon-sm"
                     className={fieldBrowseBtnClass}
                     title={t('session.naming.shuffle')}
                     onClick={() => setBranch(defaultBranchName())}
                   >
                     ⟳
-                  </button>
+                  </Button>
                 </div>
                 {branchInUse ? <p className={hintClass}>{t('workspace.form.branchInUse')}</p> : null}
                 <div className={fieldClass}>
@@ -993,14 +1039,16 @@ export function Sidebar(props: Props) {
                     spellCheck={false}
                   />
                   {isTauri ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="icon-sm"
                       className={fieldBrowseBtnClass}
                       title={t('workspace.form.browse')}
                       onClick={browseNewProjectPath}
                     >
                       <FolderIcon />
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
                 <div className="mt-0.5 flex gap-1.5">
@@ -1068,6 +1116,7 @@ export function Sidebar(props: Props) {
                             }}
                           >
                             <ChevronLeftIcon
+                              size={14}
                               className={cn(
                                 chevronClass(projectCollapsed),
                                 projectCollapsed && 'group-hover/proj:text-foreground',
@@ -1077,8 +1126,10 @@ export function Sidebar(props: Props) {
                             <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={project.repoPath}>
                               {project.name}
                             </span>
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="xs"
                               className={rowXAlwaysVisibleClass}
                               title={t('workspace.new.action')}
                               onClick={(e) => {
@@ -1087,9 +1138,11 @@ export function Sidebar(props: Props) {
                               }}
                             >
                               +
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="xs"
                               className={rowXAlwaysVisibleClass}
                               title={t('workspace.project.remove')}
                               onClick={(e) => {
@@ -1098,7 +1151,7 @@ export function Sidebar(props: Props) {
                               }}
                             >
                               ×
-                            </button>
+                            </Button>
                           </div>
                         </CollapsibleTrigger>
                         <CollapsibleContent>
@@ -1131,23 +1184,26 @@ export function Sidebar(props: Props) {
 
           <div className="flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground">
             <span className="flex flex-none">
-              <GlobeIcon className="size-3.5 opacity-75" />
+              <EarthIcon size={14} className="opacity-75" />
             </span>
             <span ref={languageLabelRef} className={cn('min-w-0 flex-1 truncate', i18nFadeClass)}>
               {t('language.label')}
             </span>
             <div className="flex flex-none gap-1">
               {LOCALES.map((l) => (
-                <button
+                <Button
                   key={l}
+                  type="button"
+                  variant="outline"
+                  size="xs"
                   className={cn(
-                    'cursor-pointer rounded-[5px] border border-border bg-transparent px-[7px] py-1 font-mono text-[10px] font-semibold tracking-[0.05em] text-muted-foreground transition-[background-color,border-color,color,transform] duration-[120ms] ease hover:border-dim hover:text-foreground active:scale-[0.92]',
-                    l === locale && 'border-dim bg-muted text-foreground',
+                    'rounded-[5px] border-border bg-transparent px-[7px] py-1 font-mono text-[10px] font-semibold tracking-[0.05em] text-muted-foreground transition-[background-color,border-color,color,transform] duration-[120ms] ease hover:border-dim hover:bg-transparent hover:text-foreground active:scale-[0.92] dark:border-border dark:bg-transparent dark:hover:border-dim dark:hover:bg-transparent',
+                    l === locale && 'border-dim bg-muted text-foreground dark:border-dim dark:bg-muted',
                   )}
                   onClick={() => setLocale(l)}
                 >
                   {l === 'en' ? 'EN' : 'PT'}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -1240,14 +1296,16 @@ export function Sidebar(props: Props) {
               aria-label={t('session.naming.inputLabel')}
               spellCheck={false}
             />
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="icon-sm"
               className={fieldBrowseBtnClass}
               title={t('session.naming.shuffle')}
               onClick={() => setNamingValue(generateRandomName())}
             >
               ⟳
-            </button>
+            </Button>
           </div>
           <Label className="flex cursor-pointer items-center gap-2 text-[12px] font-normal text-muted-foreground">
             <Checkbox

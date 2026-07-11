@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { APP_DISPLAY_NAME } from '@moide/protocol';
 import { isTauriEnv } from '../lib/daemon';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSidebar } from './ui/sidebar';
-import { CloseIcon, MaximizeIcon, MinimizeIcon, PanelLeftIcon, RestoreIcon } from './icons';
+import { PanelLeftIcon, RestoreIcon } from './icons';
+import { XIcon, type XIconHandle } from './ui/x';
+import { MaximizeIcon, type MaximizeIconHandle } from './ui/maximize';
+import { MinimizeIcon, type MinimizeIconHandle } from './ui/minimize';
 
 /** No official low-effort Tauri API for this without pulling in the OS
  * plugin — UA/platform sniffing is the standard lightweight workaround for
@@ -34,6 +37,9 @@ export function TitleBar() {
   const { t } = useI18n();
   const { state, toggleSidebar } = useSidebar();
   const sidebarCollapsed = state === 'collapsed';
+  const minimizeIconRef = useRef<MinimizeIconHandle>(null);
+  const maximizeIconRef = useRef<MaximizeIconHandle>(null);
+  const closeIconRef = useRef<XIconHandle>(null);
 
   useEffect(() => {
     if (!isTauriEnv()) return;
@@ -63,8 +69,15 @@ export function TitleBar() {
     'flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm bg-transparent text-muted-foreground transition-colors duration-[120ms] ease hover:bg-card hover:text-foreground';
 
   const minimizeBtn = (
-    <button key="minimize" className={titlebarBtn} aria-label="Minimize" onClick={() => win.minimize()}>
-      <MinimizeIcon className="size-[13px]" />
+    <button
+      key="minimize"
+      className={titlebarBtn}
+      aria-label="Minimize"
+      onClick={() => win.minimize()}
+      onMouseEnter={() => minimizeIconRef.current?.startAnimation()}
+      onMouseLeave={() => minimizeIconRef.current?.stopAnimation()}
+    >
+      <MinimizeIcon ref={minimizeIconRef} size={13} />
     </button>
   );
   const maximizeBtn = (
@@ -73,8 +86,14 @@ export function TitleBar() {
       className={titlebarBtn}
       aria-label={maximized ? 'Restore' : 'Maximize'}
       onClick={() => win.toggleMaximize()}
+      onMouseEnter={() => maximizeIconRef.current?.startAnimation()}
+      onMouseLeave={() => maximizeIconRef.current?.stopAnimation()}
     >
-      {maximized ? <RestoreIcon className="size-[13px]" /> : <MaximizeIcon className="size-[13px]" />}
+      {maximized ? (
+        <RestoreIcon className="size-[13px]" />
+      ) : (
+        <MaximizeIcon ref={maximizeIconRef} size={13} />
+      )}
     </button>
   );
   const closeBtn = (
@@ -83,8 +102,10 @@ export function TitleBar() {
       className={`${titlebarBtn} hover:bg-muted`}
       aria-label="Close"
       onClick={() => win.close()}
+      onMouseEnter={() => closeIconRef.current?.startAnimation()}
+      onMouseLeave={() => closeIconRef.current?.stopAnimation()}
     >
-      <CloseIcon className="size-[13px]" />
+      <XIcon ref={closeIconRef} size={13} />
     </button>
   );
 

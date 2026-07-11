@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { SessionInfo } from '@moide/protocol';
 import { SESSION_DRAG_MIME_TYPE, type PaneNode } from '../lib/pane-tree';
 import type { DaemonClient } from '../lib/daemon';
 import { TerminalView } from './Terminal';
 import { Lamp } from './Lamp';
-import { CloseIcon, SplitHorizontalIcon, SplitVerticalIcon } from './icons';
+import { SplitHorizontalIcon, SplitVerticalIcon } from './icons';
+import { XIcon, type XIconHandle } from './ui/x';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
+import { Button } from './ui/button';
 import { useI18n } from '../i18n/I18nProvider';
 import { cn } from '../lib/utils';
 
@@ -94,12 +96,15 @@ function LeafPaneView({
   const session = node.sessionId ? (sessions.find((s) => s.id === node.sessionId) ?? null) : null;
   const isFocused = focusedPaneId === node.id;
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
+  const closeIconRef = useRef<XIconHandle>(null);
 
   const paneControls = (
     <>
-      <button
+      <Button
         type="button"
-        className="flex flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+        variant="ghost"
+        size="icon-xs"
+        className="rounded-sm text-muted-foreground hover:bg-card hover:text-foreground dark:hover:bg-card"
         title={t('pane.split.right')}
         onClick={(e) => {
           e.stopPropagation();
@@ -107,10 +112,12 @@ function LeafPaneView({
         }}
       >
         <SplitHorizontalIcon className="size-3.5" />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="flex flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+        variant="ghost"
+        size="icon-xs"
+        className="rounded-sm text-muted-foreground hover:bg-card hover:text-foreground dark:hover:bg-card"
         title={t('pane.split.down')}
         onClick={(e) => {
           e.stopPropagation();
@@ -118,19 +125,23 @@ function LeafPaneView({
         }}
       >
         <SplitVerticalIcon className="size-3.5" />
-      </button>
+      </Button>
       {multiplePanes ? (
-        <button
+        <Button
           type="button"
-          className="flex flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+          variant="ghost"
+          size="icon-xs"
+          className="rounded-sm text-muted-foreground hover:bg-card hover:text-foreground dark:hover:bg-card"
           title={t('pane.close')}
           onClick={(e) => {
             e.stopPropagation();
             onClose(node.id);
           }}
+          onMouseEnter={() => closeIconRef.current?.startAnimation()}
+          onMouseLeave={() => closeIconRef.current?.stopAnimation()}
         >
-          <CloseIcon className="size-3.5" />
-        </button>
+          <XIcon ref={closeIconRef} size={14} />
+        </Button>
       ) : null}
     </>
   );
@@ -187,12 +198,15 @@ function LeafPaneView({
               {t(session.status === 'running' ? 'session.status.running' : 'session.status.exited')}
             </span>
             {session.status === 'running' ? (
-              <button
-                className="flex-none cursor-pointer rounded-sm border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors duration-[120ms] ease hover:border-dim hover:bg-card"
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="flex-none rounded-sm border-border bg-muted text-[11px] text-foreground hover:border-dim hover:bg-card dark:border-border dark:bg-muted dark:hover:border-dim dark:hover:bg-card"
                 onClick={() => client.send({ type: 'session.kill', sessionId: session.id })}
               >
                 {t('session.action.kill')}
-              </button>
+              </Button>
             ) : null}
           </>
         ) : (
