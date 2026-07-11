@@ -162,6 +162,9 @@ async function handle(
     case 'session.remove':
       manager.remove(msg.sessionId);
       break;
+    case 'session.rename':
+      manager.rename(msg.sessionId, msg.title);
+      break;
     case 'workspace.create': {
       const { workspace, session } = await workspaceManager.create({
         repoPath: msg.repoPath,

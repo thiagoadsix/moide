@@ -170,6 +170,16 @@ export class SessionManager {
     this.sessions.get(sessionId)?.session?.resize(cols, rows);
   }
 
+  /** Sets `title` directly — no PTY involved, so nothing here can race the
+   * title-watcher (a themed shell prompt re-emitting its own OSC title on
+   * the next redraw would otherwise win that race a moment later). */
+  rename(sessionId: string, title: string): void {
+    const managed = this.mustGet(sessionId);
+    if (managed.info.title === title) return;
+    managed.info = { ...managed.info, title };
+    this.broadcastAll({ type: 'session.updated', session: managed.info });
+  }
+
   kill(sessionId: string): void {
     const managed = this.mustGet(sessionId);
     if (!managed.session) {

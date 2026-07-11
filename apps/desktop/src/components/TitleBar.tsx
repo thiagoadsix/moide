@@ -23,14 +23,11 @@ function isMacOS(): boolean {
  * Button side/order follows OS convention: macOS puts close/minimize/zoom
  * on the left; Windows and Linux put minimize/maximize/close on the right.
  * The sidebar toggle sits next to whichever side the window controls are
- * on — collapsed state shrinks the sidebar to an icon rail rather than
- * hiding it outright (see `collapsible="icon"` on `Sidebar.tsx`'s
- * `SidebarRoot`), but the toggle still lives here rather than inside the
- * sidebar itself so it's reachable from the title bar regardless of
- * collapse state. Kept as a plain custom button (not shadcn's
- * `SidebarTrigger`) so it visually matches the OS window-chrome buttons
- * right next to it — only the collapse state/toggle itself comes from
- * `useSidebar()`.
+ * on — the sidebar fully retracts when collapsed, so its own toggle can't
+ * live inside it; this is the one place that's always on screen. Kept as a
+ * plain custom button (not shadcn's `SidebarTrigger`) so it visually
+ * matches the OS window-chrome buttons right next to it — only the
+ * collapse state/toggle itself comes from `useSidebar()`.
  */
 export function TitleBar() {
   const [maximized, setMaximized] = useState(false);

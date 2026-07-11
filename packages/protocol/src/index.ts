@@ -148,6 +148,14 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session.kill'), sessionId: z.string() }),
   /** Removes an already-exited session from the list. */
   z.object({ type: z.literal('session.remove'), sessionId: z.string() }),
+  /** Sets the display title directly, bypassing the PTY entirely — for
+   * adapters with no internal "name" state of their own to keep in sync
+   * (e.g. a plain shell), unlike Claude Code's `/rename`, which has to be
+   * typed into the PTY so Claude Code's own state changes too, not just
+   * ours (see the UI's `renameSession`). Also sidesteps the title-watcher
+   * race a themed shell prompt can otherwise win by re-emitting its own OSC
+   * title on the very next prompt redraw. */
+  z.object({ type: z.literal('session.rename'), sessionId: z.string(), title: z.string() }),
   /** Creates a git worktree on `branch` (off `baseBranch`, defaults to the
    * repo's current branch) and launches a linked session inside it. The
    * worktree's path is computed by the daemon, always under

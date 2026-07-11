@@ -87,16 +87,9 @@ const rowXBase =
  * the row is already selected — `isSelected` is a plain prop, not a CSS
  * selector, since selection state is already tracked in React state. */
 const rowXClass = (isSelected: boolean) =>
-  cn(
-    rowXBase,
-    isSelected ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100',
-    'group-data-[collapsible=icon]:hidden',
-  );
-/** Project-header actions are always visible — never hover-gated. Hidden in
- * icon-rail mode along with the rest of the row chrome, see `collapsible`
- * on `SidebarRoot` below. */
-const rowXAlwaysVisibleClass = cn(rowXBase, 'opacity-100', 'group-data-[collapsible=icon]:hidden');
-const rowIconOnlyHiddenClass = 'group-data-[collapsible=icon]:hidden';
+  cn(rowXBase, isSelected ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100');
+/** Project-header actions are always visible — never hover-gated. */
+const rowXAlwaysVisibleClass = cn(rowXBase, 'opacity-100');
 const hintClass = 'mx-1 mt-1 text-[11.5px] leading-[1.45] text-muted-foreground';
 /** The actual clickable content (branch/session name) — deliberately
  * heavier than the chrome around it (nav labels, badges, hints) so the
@@ -147,8 +140,10 @@ interface Props {
   sessions: SessionInfo[];
   selectedId: string | null;
   /** Every session currently showing in some pane (split panes can put more
-   * than one on screen at once) — a session in here but not `selectedId`
-   * gets the lighter "visible, not focused" treatment. */
+   * than one on screen at once) — when this has more than one entry, every
+   * session in it gets the dashed "on screen" frame, and whichever one is
+   * also `selectedId` (the focused pane, receiving input) additionally gets
+   * the persistent accent fill on top. */
   visibleSessionIds: Set<string>;
   connState: ConnState;
   daemonPort: number | null;
@@ -166,8 +161,8 @@ interface Props {
    * number of these running at once. */
   onCreateSession(cwd: string, adapterId: string, name?: string): void;
   onRemoveSession(sessionId: string): void;
-  /** Claude Code only — see `App.tsx`'s `renameSession` for why this can't
-   * apply to other adapters. */
+  /** Claude Code and plain shell sessions only — see `App.tsx`'s
+   * `renameSession` for how each adapter's rename is actually injected. */
   onRenameSession(sessionId: string, name: string): void;
   onSyncWorkspace(workspaceId: string): void;
   onRemoveWorkspace(workspaceId: string): void;
@@ -462,7 +457,6 @@ export function Sidebar(props: Props) {
           className={cn(
             'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border border-transparent px-2 py-1.5',
             isRowSelected ? 'border-border bg-sidebar-accent' : 'hover:bg-sidebar-accent',
-            'group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
           )}
           onClick={rowClick}
           onKeyDown={(e) => {
@@ -471,10 +465,7 @@ export function Sidebar(props: Props) {
         >
           <button
             type="button"
-            className={cn(
-              'mr-1 flex flex-none cursor-pointer items-center justify-center border-0 bg-transparent p-0',
-              rowIconOnlyHiddenClass,
-            )}
+            className="mr-1 flex flex-none cursor-pointer items-center justify-center border-0 bg-transparent p-0"
             title={t('workspace.node.toggle')}
             onClick={(e) => {
               e.stopPropagation();
@@ -484,20 +475,17 @@ export function Sidebar(props: Props) {
             <ChevronLeftIcon className={chevronClass(nodeCollapsed)} />
           </button>
           {depth > 0 ? (
-            <span className={cn('flex-none text-xs leading-none text-dim', rowIconOnlyHiddenClass)} aria-hidden>
+            <span className="flex-none text-xs leading-none text-dim" aria-hidden>
               ↳
             </span>
           ) : null}
           <Lamp status={running ? 'running' : 'exited'} />
-          <span className={cn(sessionTitleClass, rowIconOnlyHiddenClass)}>{ws.branch}</span>
+          <span className={sessionTitleClass}>{ws.branch}</span>
 
           {ws.rebasing ? (
             <button
               type="button"
-              className={cn(
-                'flex flex-none cursor-pointer items-center gap-[3px] border-0 bg-transparent p-0 font-mono text-[10px] text-foreground [animation:lamp-pulse_2.4s_ease-in-out_infinite] motion-reduce:[animation:none]',
-                rowIconOnlyHiddenClass,
-              )}
+              className="flex flex-none cursor-pointer items-center gap-[3px] border-0 bg-transparent p-0 font-mono text-[10px] text-foreground [animation:lamp-pulse_2.4s_ease-in-out_infinite] motion-reduce:[animation:none]"
               title={t('workspace.sync.conflict', { count: ws.conflicts.length })}
               onClick={(e) => {
                 e.stopPropagation();
@@ -512,11 +500,7 @@ export function Sidebar(props: Props) {
               {ws.behind ? (
                 <button
                   type="button"
-                  className={cn(
-                    workspaceBadgeClass,
-                    'cursor-pointer border-0 hover:bg-border hover:text-foreground',
-                    rowIconOnlyHiddenClass,
-                  )}
+                  className={cn(workspaceBadgeClass, 'cursor-pointer border-0 hover:bg-border hover:text-foreground')}
                   title={t('workspace.status.behind', { count: ws.behind })}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -527,20 +511,14 @@ export function Sidebar(props: Props) {
                 </button>
               ) : null}
               {ws.ahead ? (
-                <span
-                  className={cn(workspaceBadgeClass, rowIconOnlyHiddenClass)}
-                  title={t('workspace.status.ahead', { count: ws.ahead })}
-                >
+                <span className={workspaceBadgeClass} title={t('workspace.status.ahead', { count: ws.ahead })}>
                   ↑{ws.ahead}
                 </span>
               ) : null}
             </>
           )}
           {ws.dirty ? (
-            <span
-              className={cn('size-1.5 flex-none rounded-full bg-dim', rowIconOnlyHiddenClass)}
-              title={t('workspace.status.dirty')}
-            />
+            <span className="size-1.5 flex-none rounded-full bg-dim" title={t('workspace.status.dirty')} />
           ) : null}
 
           <button
@@ -594,16 +572,24 @@ export function Sidebar(props: Props) {
             <SidebarMenuSub className="mt-0.5 ml-3 border-transparent px-0">
               {workspaceSessions.map((session) => {
                 const sessionSelected = selectedId === session.id;
-                // Visible in some pane but not the focused one — split panes
-                // can put more than one session on screen at once, and this
-                // is the only sidebar signal that distinguishes "showing
-                // over there" from "not open anywhere". Deliberately a
+                // Split panes can put more than one session on screen at
+                // once — every session sharing screen space right now gets
+                // the dashed frame (both sides of the split, not just the
+                // unfocused one), and whichever one is actually the focused
+                // pane — where user input/interaction lands — additionally
+                // gets the persistent accent fill on top of its dashed
+                // frame, instead of replacing it. Outside a split there's
+                // only ever one on-screen session, so it just gets the
+                // plain solid-selected look as before. Deliberately a
                 // dashed neutral border rather than a color accent, to stay
                 // inside the app's grayscale-only rule (color is reserved
                 // for destructive actions).
-                const sessionVisible = !sessionSelected && visibleSessionIds.has(session.id);
+                const sessionOnScreen = visibleSessionIds.has(session.id);
+                const sessionInSplit = sessionOnScreen && visibleSessionIds.size > 1;
                 const isRenaming = renamingSessionId === session.id;
-                const canRename = session.adapterId === 'claude-code' && session.status === 'running';
+                const canRename =
+                  (session.adapterId === 'claude-code' || session.adapterId === 'shell') &&
+                  session.status === 'running';
                 return (
                   <SidebarMenuSubItem key={session.id}>
                     <div
@@ -611,12 +597,13 @@ export function Sidebar(props: Props) {
                       tabIndex={0}
                       draggable={!isRenaming}
                       className={cn(
-                        'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border border-transparent px-2 py-1 text-[12.5px]',
-                        sessionSelected
-                          ? 'border-border bg-sidebar-accent'
-                          : sessionVisible
-                            ? 'border-dashed border-dim hover:bg-sidebar-accent'
-                            : 'hover:bg-sidebar-accent',
+                        'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border px-2 py-1 text-[12.5px]',
+                        sessionInSplit
+                          ? 'border-dashed border-dim'
+                          : sessionSelected
+                            ? 'border-border'
+                            : 'border-transparent',
+                        sessionSelected ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent',
                         draggingSessionId === session.id && 'opacity-40',
                       )}
                       onClick={() => !isRenaming && props.onSelect(session.id)}
@@ -735,7 +722,7 @@ export function Sidebar(props: Props) {
        * makes it 100% of that now-correct container instead. */}
       <SidebarRoot
         variant="floating"
-        collapsible="icon"
+        collapsible="offcanvas"
         className="h-full text-sidebar-foreground"
       >
         <SidebarContent>
@@ -749,28 +736,19 @@ export function Sidebar(props: Props) {
               <SidebarMenuItem>
                 <SidebarMenuButton
                   className={navItemBase}
-                  tooltip={t('workspace.new.action')}
                   onClick={() => {
                     setBranchOffParent(null);
                     setFormOpen((v) => !v);
                   }}
                 >
                   <PlusIcon className="size-3.5 flex-none" />
-                  <span className={cn(navItemLabelClass, rowIconOnlyHiddenClass)}>
-                    {t('workspace.new.action')}
-                  </span>
+                  <span className={navItemLabelClass}>{t('workspace.new.action')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  className={navItemBase}
-                  tooltip={t('workspace.project.add')}
-                  onClick={() => setProjectFormOpen((v) => !v)}
-                >
+                <SidebarMenuButton className={navItemBase} onClick={() => setProjectFormOpen((v) => !v)}>
                   <FolderIcon className="size-3.5 flex-none" />
-                  <span className={cn(navItemLabelClass, rowIconOnlyHiddenClass)}>
-                    {t('workspace.project.add')}
-                  </span>
+                  <span className={navItemLabelClass}>{t('workspace.project.add')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -974,8 +952,7 @@ export function Sidebar(props: Props) {
                           <div
                             role="button"
                             tabIndex={0}
-                            title={project.name}
-                            className="group/proj flex cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+                            className="group/proj flex cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent"
                             onKeyDown={(e) => {
                               // A plain div doesn't get native button
                               // Enter/Space activation the way
@@ -991,17 +968,10 @@ export function Sidebar(props: Props) {
                               className={cn(
                                 chevronClass(projectCollapsed),
                                 projectCollapsed && 'group-hover/proj:text-foreground',
-                                rowIconOnlyHiddenClass,
                               )}
                             />
                             <FolderIcon className="size-[13px] flex-none opacity-75" />
-                            <span
-                              className={cn(
-                                'min-w-0 flex-1 truncate font-medium text-foreground',
-                                rowIconOnlyHiddenClass,
-                              )}
-                              title={project.repoPath}
-                            >
+                            <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={project.repoPath}>
                               {project.name}
                             </span>
                             <button
@@ -1046,27 +1016,17 @@ export function Sidebar(props: Props) {
 
         <SidebarFooter>
           {lastError && lastErrorCode !== 'not_a_repo' ? (
-            <p
-              className={cn(
-                'm-0 block rounded-sm border border-border bg-muted px-[9px] py-[7px] text-xs text-foreground [animation:banner-in_180ms_ease] motion-reduce:[animation:none]',
-                rowIconOnlyHiddenClass,
-              )}
-            >
+            <p className="m-0 block rounded-sm border border-border bg-muted px-[9px] py-[7px] text-xs text-foreground [animation:banner-in_180ms_ease] motion-reduce:[animation:none]">
               {lastError}
             </p>
           ) : null}
           {!isTauri ? (
-            <p ref={notTauriHintRef} className={cn(hintClass, i18nFadeClass, rowIconOnlyHiddenClass)}>
+            <p ref={notTauriHintRef} className={cn(hintClass, i18nFadeClass)}>
               {t('daemon.notTauri')}
             </p>
           ) : null}
 
-          <div
-            className={cn(
-              'flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground',
-              rowIconOnlyHiddenClass,
-            )}
-          >
+          <div className="flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground">
             <span className="flex flex-none">
               <GlobeIcon className="size-3.5 opacity-75" />
             </span>
@@ -1089,19 +1049,11 @@ export function Sidebar(props: Props) {
             </div>
           </div>
 
-          <div
-            title={t(CONN_LABEL_KEY[connState])}
-            className="flex items-center justify-center rounded-md border border-border bg-muted px-2 py-[7px] group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0"
-          >
+          <div className="flex items-center justify-center rounded-md border border-border bg-muted px-2 py-[7px]">
             <span className="flex size-[26px] flex-none items-center justify-center rounded-sm border border-border bg-card">
               <Lamp status={connState === 'connected' ? 'running' : 'exited'} className="mr-0" />
             </span>
-            <div
-              className={cn(
-                'ml-2.5 flex min-w-0 max-w-[400px] flex-1 flex-col gap-px',
-                rowIconOnlyHiddenClass,
-              )}
-            >
+            <div className="ml-2.5 flex min-w-0 max-w-[400px] flex-1 flex-col gap-px">
               <span ref={statusLabelRef} className={cn('truncate text-[12.5px] text-foreground', i18nFadeClass)}>
                 {t(CONN_LABEL_KEY[connState])}
               </span>

@@ -11,6 +11,7 @@ import {
   type CreateWorkspaceResult,
 } from './components/Sidebar';
 import { SidebarProvider } from './components/ui/sidebar';
+import { TooltipProvider } from './components/ui/tooltip';
 import { PaneView, type DropZone } from './components/PaneView';
 import { TitleBar } from './components/TitleBar';
 import { DaemonClient, isTauriEnv, type ConnState } from './lib/daemon';
@@ -261,15 +262,28 @@ export default function App() {
 
   /** Claude Code has no external rename API — the only way to change a
    * session's name from outside is to literally type `/rename` into its own
-   * prompt, same as the user would. This is the actual injection boundary,
-   * so control characters are stripped here (not just trusted from the
-   * caller) — otherwise a stray `\n`/`\r` in `name` would inject extra
-   * keystrokes into a live shell beyond the rename itself. */
+   * prompt, same as the user would, so Claude Code's own internal state
+   * changes too, not just ours. This is the actual injection boundary, so
+   * control characters are stripped here (not just trusted from the caller)
+   * — otherwise a stray `\n`/`\r` in `name` would inject extra keystrokes
+   * into a live shell beyond the rename itself.
+   *
+   * A plain shell has no equivalent internal state to keep in sync, so it
+   * gets a direct `session.rename` instead of PTY injection — typing an OSC
+   * title escape into the prompt was tried and discarded: a themed prompt
+   * (oh-my-zsh, starship, powerlevel10k, ...) re-emits its own OSC title on
+   * the very next redraw and wins the race a moment later, so the rename
+   * silently reverted itself. */
   const renameSession = (sessionId: string, name: string) => {
     // eslint-disable-next-line no-control-regex
     const sanitized = name.replace(/[\r\n\x00-\x1f\x7f]/g, '').trim();
     if (!sanitized) return;
-    client.send({ type: 'session.input', sessionId, data: `/rename ${sanitized}\r` });
+    const session = sessions.find((s) => s.id === sessionId);
+    if (session?.adapterId === 'shell') {
+      client.send({ type: 'session.rename', sessionId, title: sanitized });
+    } else {
+      client.send({ type: 'session.input', sessionId, data: `/rename ${sanitized}\r` });
+    }
   };
 
   const addProject = (repoPath: string) => {
@@ -307,62 +321,64 @@ export default function App() {
   const visibleSessionIds = collectVisibleSessionIds(paneTree);
 
   return (
-    <SidebarProvider
-      className="h-full w-full flex-col"
-      style={{ '--sidebar-width': '300px' } as React.CSSProperties}
-    >
-      <TitleBar />
-      {/* shadcn's `Sidebar` renders its visible card as `position: fixed`,
-       * anchored to the browser viewport by default — that ignores our
-       * custom `TitleBar` sitting above this row, so the sidebar rendered
-       * too tall and overlapped it. `will-change-transform` makes this row
-       * the containing block for that fixed element instead (a standard,
-       * spec'd escape hatch — `will-change: transform` is explicitly one of
-       * the properties that scopes `position: fixed` descendants to the
-       * nearest ancestor that sets it), so the sidebar is correctly
-       * clipped to this row's own bounds. */}
-      <div className="flex min-h-0 flex-1 gap-2.5 bg-background p-2.5 will-change-transform">
-        <Sidebar
-          adapters={adapters}
-          workspaces={workspaces}
-          projects={projects}
-          sessions={sessions}
-          selectedId={selectedId}
-          visibleSessionIds={visibleSessionIds}
-          connState={connState}
-          daemonPort={client.info?.port ?? null}
-          isTauri={isTauriEnv()}
-          lastError={lastError}
-          lastErrorCode={lastErrorCode}
-          branches={branches}
-          onSelect={selectSession}
-          onCreateWorkspace={createWorkspace}
-          onCreateSession={createSession}
-          onRemoveSession={removeSession}
-          onRenameSession={renameSession}
-          onSyncWorkspace={syncWorkspace}
-          onRemoveWorkspace={removeWorkspace}
-          onFetchBranches={fetchBranches}
-          onInitRepo={initRepo}
-          onAddProject={addProject}
-          onRemoveProject={removeProject}
-        />
-
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)]">
-          <PaneView
-            node={paneTree}
+    <TooltipProvider>
+      <SidebarProvider
+        className="h-full w-full flex-col"
+        style={{ '--sidebar-width': '300px' } as React.CSSProperties}
+      >
+        <TitleBar />
+        {/* shadcn's `Sidebar` renders its visible card as `position: fixed`,
+         * anchored to the browser viewport by default — that ignores our
+         * custom `TitleBar` sitting above this row, so the sidebar rendered
+         * too tall and overlapped it. `will-change-transform` makes this row
+         * the containing block for that fixed element instead (a standard,
+         * spec'd escape hatch — `will-change: transform` is explicitly one of
+         * the properties that scopes `position: fixed` descendants to the
+         * nearest ancestor that sets it), so the sidebar is correctly
+         * clipped to this row's own bounds. */}
+        <div className="flex min-h-0 flex-1 gap-2.5 bg-background p-2.5 will-change-transform">
+          <Sidebar
+            adapters={adapters}
+            workspaces={workspaces}
+            projects={projects}
             sessions={sessions}
-            client={client}
-            focusedPaneId={focusedPaneId}
-            multiplePanes={multiplePanes}
-            onFocus={setFocusedPaneId}
-            onSplit={splitFocusedPane}
-            onClose={closeFocusedPane}
-            onSizesChange={resizePane}
-            onDropSession={dropSessionOnPane}
+            selectedId={selectedId}
+            visibleSessionIds={visibleSessionIds}
+            connState={connState}
+            daemonPort={client.info?.port ?? null}
+            isTauri={isTauriEnv()}
+            lastError={lastError}
+            lastErrorCode={lastErrorCode}
+            branches={branches}
+            onSelect={selectSession}
+            onCreateWorkspace={createWorkspace}
+            onCreateSession={createSession}
+            onRemoveSession={removeSession}
+            onRenameSession={renameSession}
+            onSyncWorkspace={syncWorkspace}
+            onRemoveWorkspace={removeWorkspace}
+            onFetchBranches={fetchBranches}
+            onInitRepo={initRepo}
+            onAddProject={addProject}
+            onRemoveProject={removeProject}
           />
-        </main>
-      </div>
-    </SidebarProvider>
+
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)]">
+            <PaneView
+              node={paneTree}
+              sessions={sessions}
+              client={client}
+              focusedPaneId={focusedPaneId}
+              multiplePanes={multiplePanes}
+              onFocus={setFocusedPaneId}
+              onSplit={splitFocusedPane}
+              onClose={closeFocusedPane}
+              onSizesChange={resizePane}
+              onDropSession={dropSessionOnPane}
+            />
+          </main>
+        </div>
+      </SidebarProvider>
+    </TooltipProvider>
   );
 }
