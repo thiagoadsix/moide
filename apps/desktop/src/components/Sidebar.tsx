@@ -59,6 +59,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubItem,
   SidebarRail,
+  SidebarSeparator,
 } from './ui/sidebar';
 import {
   ChevronLeftIcon,
@@ -112,6 +113,14 @@ const chevronClass = (collapsed: boolean) =>
     'size-3.5 flex-none transition-[transform,color] duration-150 ease',
     collapsed ? '-rotate-180 text-dim' : '-rotate-90 text-foreground',
   );
+
+/** Default new-branch suggestion — `feat/<random-name>`, same
+ * adjective-noun generator as session naming, so a new workspace never
+ * requires typing a branch name by hand (editable, with a shuffle button,
+ * same as the session-naming dialog). */
+function defaultBranchName(): string {
+  return `feat/${generateRandomName()}`;
+}
 
 /** Daemon error codes with a translated, richly formatted rendering below —
  * every other code falls back to `lastError`'s raw English text as-is. */
@@ -343,6 +352,16 @@ export function Sidebar(props: Props) {
   const branchInUse =
     branch.trim() !== '' &&
     workspaces.some((w) => w.repoPath === repoPath.trim() && w.branch === branch.trim());
+  /** Typing a name with no existing match is the *expected* path here (this
+   * is a new-branch field, not a picker restricted to what already exists)
+   * — `branchInUse`/`baseBranch` are the fields where an unmatched name is
+   * actually wrong. Appending it as a synthetic item makes the combobox's
+   * own "no results" state never fire for it; it shows up as a normal,
+   * selectable row instead (see `ComboboxList`'s render below), just
+   * visually marked as new rather than looking like a dead end. */
+  const trimmedBranch = branch.trim();
+  const branchIsNew = trimmedBranch !== '' && !branches.includes(trimmedBranch);
+  const branchComboboxItems = branchIsNew ? [...branches, trimmedBranch] : branches;
 
   const notTauriHintRef = useLocaleFade<HTMLParagraphElement>();
   const languageLabelRef = useLocaleFade<HTMLSpanElement>();
@@ -369,7 +388,7 @@ export function Sidebar(props: Props) {
   const branchOffWorkspace = (ws: WorkspaceInfo) => {
     setRepoPath(ws.repoPath);
     setBaseBranch(ws.branch);
-    setBranch('');
+    setBranch(defaultBranchName());
     setBranchOffParent(ws);
     setFormOpen(true);
   };
@@ -378,7 +397,7 @@ export function Sidebar(props: Props) {
    * — the "+" on a project header, no base-branch lock. */
   const openFormForProject = (path: string) => {
     setRepoPath(path);
-    setBranch('');
+    setBranch(defaultBranchName());
     setBaseBranch('');
     setBranchOffParent(null);
     setFormOpen(true);
@@ -792,7 +811,10 @@ export function Sidebar(props: Props) {
                   className={navItemBase}
                   onClick={() => {
                     setBranchOffParent(null);
-                    setFormOpen((v) => !v);
+                    setFormOpen((v) => {
+                      if (!v) setBranch(defaultBranchName());
+                      return !v;
+                    });
                   }}
                 >
                   <PlusIcon className="size-3.5 flex-none" />
@@ -839,7 +861,7 @@ export function Sidebar(props: Props) {
                 </div>
                 <div className={fieldClass}>
                   <Combobox
-                    items={branches}
+                    items={branchComboboxItems}
                     inputValue={branch}
                     onInputValueChange={setBranch}
                     value={branch}
@@ -852,10 +874,31 @@ export function Sidebar(props: Props) {
                     <ComboboxContent>
                       <ComboboxEmpty>{t('workspace.form.branch.noMatches')}</ComboboxEmpty>
                       <ComboboxList>
-                        {(item: string) => <ComboboxItem key={item} value={item}>{item}</ComboboxItem>}
+                        {(item: string) =>
+                          item === trimmedBranch && branchIsNew ? (
+                            <ComboboxItem key={item} value={item} className="text-foreground">
+                              <PlusIcon className="size-3.5 flex-none opacity-70" />
+                              <span className="truncate">
+                                {t('workspace.form.branch.createNew', { branch: item })}
+                              </span>
+                            </ComboboxItem>
+                          ) : (
+                            <ComboboxItem key={item} value={item}>
+                              {item}
+                            </ComboboxItem>
+                          )
+                        }
                       </ComboboxList>
                     </ComboboxContent>
                   </Combobox>
+                  <button
+                    type="button"
+                    className={fieldBrowseBtnClass}
+                    title={t('session.naming.shuffle')}
+                    onClick={() => setBranch(defaultBranchName())}
+                  >
+                    ⟳
+                  </button>
                 </div>
                 {branchInUse ? <p className={hintClass}>{t('workspace.form.branchInUse')}</p> : null}
                 <div className={fieldClass}>
@@ -978,6 +1021,12 @@ export function Sidebar(props: Props) {
                 </div>
               </form>
             ) : null}
+
+            <SidebarSeparator className="my-2" />
+            <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
+              <FolderIcon className="size-3 flex-none opacity-60" />
+              <span>{t('workspace.projects.label')}</span>
+            </SidebarGroupLabel>
 
             <SidebarMenu className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
               {projects.length === 0 ? (
