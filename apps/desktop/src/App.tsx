@@ -1,22 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  APP_DIR_NAME,
-  type AdapterInfo,
-  type ProjectInfo,
-  type SessionInfo,
-  type WorkspaceInfo,
+import type {
+  AdapterInfo,
+  ProjectInfo,
+  SessionInfo,
+  WorkspaceInfo,
 } from '@moide/protocol';
 import {
   Sidebar,
   type CreateWorkspaceOpts,
   type CreateWorkspaceResult,
 } from './components/Sidebar';
-import { TerminalView } from './components/Terminal';
+import { SidebarProvider } from './components/ui/sidebar';
+import { PaneView, type DropZone } from './components/PaneView';
 import { TitleBar } from './components/TitleBar';
 import { DaemonClient, isTauriEnv, type ConnState } from './lib/daemon';
+import {
+  ROOT_PANE_ID,
+  assignSession,
+  clearSessionFromTree,
+  closePane,
+  collectVisibleSessionIds,
+  createRootPane,
+  findPane,
+  findPaneForSession,
+  firstLeafId,
+  splitPane,
+  updateSizes,
+  type PaneNode,
+} from './lib/pane-tree';
 import { useI18n } from './i18n/I18nProvider';
-
-const COLLAPSED_STORAGE_KEY = `${APP_DIR_NAME}.sidebarCollapsed`;
 
 export default function App() {
   const client = useMemo(() => new DaemonClient(), []);
@@ -32,28 +44,20 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [paneTree, setPaneTree] = useState<PaneNode>(() => createRootPane());
+  const [focusedPaneId, setFocusedPaneIdState] = useState(ROOT_PANE_ID);
+  /** Mirrors `focusedPaneId` for the WS message handler below, which is
+   * registered once per `client` instance (see its `[client]` deps) and
+   * would otherwise always see the `focusedPaneId` from that first render
+   * — a stale closure, not the pane actually focused at message time. */
+  const focusedPaneIdRef = useRef(focusedPaneId);
+  const setFocusedPaneId = (paneId: string) => {
+    focusedPaneIdRef.current = paneId;
+    setFocusedPaneIdState(paneId);
+  };
   const [lastError, setLastError] = useState<string | null>(null);
   const [lastErrorCode, setLastErrorCode] = useState<string | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1',
-  );
-
-  useEffect(() => {
-    localStorage.setItem(COLLAPSED_STORAGE_KEY, sidebarCollapsed ? '1' : '0');
-  }, [sidebarCollapsed]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        setSidebarCollapsed((c) => !c);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const refreshWorkspaces = () => {
     client.send({ type: 'workspace.list', requestId: crypto.randomUUID() });
@@ -74,20 +78,27 @@ export default function App() {
           setSessions((prev) => prev.map((s) => (s.id === msg.session.id ? msg.session : s)));
           break;
         case 'session.exit':
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === msg.sessionId ? { ...s, status: 'exited', exitCode: msg.exitCode } : s,
-            ),
-          );
+          // A clean exit (code 0) closes the session right away instead of
+          // leaving a dead pane behind — only a non-zero/unknown exit code
+          // is worth keeping around for the user to inspect.
+          if (msg.exitCode === 0) {
+            client.send({ type: 'session.remove', sessionId: msg.sessionId });
+          } else {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === msg.sessionId ? { ...s, status: 'exited', exitCode: msg.exitCode } : s,
+              ),
+            );
+          }
           break;
         case 'session.removed':
           setSessions((prev) => prev.filter((s) => s.id !== msg.sessionId));
-          setSelectedId((cur) => (cur === msg.sessionId ? null : cur));
+          setPaneTree((prev) => clearSessionFromTree(prev, msg.sessionId));
           break;
         case 'workspace.created': {
           setWorkspaces((prev) => [...prev, msg.workspace]);
           setSessions((prev) => [...prev, msg.session]);
-          setSelectedId(msg.session.id);
+          setPaneTree((prev) => assignSession(prev, focusedPaneIdRef.current, msg.session.id));
           const resolve = pendingCreates.current.get(msg.requestId);
           if (resolve) {
             pendingCreates.current.delete(msg.requestId);
@@ -97,7 +108,7 @@ export default function App() {
         }
         case 'session.created':
           setSessions((prev) => [...prev, msg.session]);
-          setSelectedId(msg.session.id);
+          setPaneTree((prev) => assignSession(prev, focusedPaneIdRef.current, msg.session.id));
           break;
         case 'workspace.updated':
           setWorkspaces((prev) =>
@@ -160,9 +171,53 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [lastError, lastErrorCode]);
 
+  /** Puts a session into whichever pane currently has focus — with no
+   * splits (the common case, `focusedPaneId` always `ROOT_PANE_ID`), this
+   * is byte-for-byte the old single-pane "select" behavior. If the session
+   * is already showing in some *other* pane, jumps focus there instead of
+   * assigning it into the focused pane too — otherwise picking an
+   * already-open session from the sidebar would silently duplicate it
+   * across two panes with no visible sign that's what happened. */
   const selectSession = (sessionId: string) => {
-    setSelectedId(sessionId);
+    const existingPaneId = findPaneForSession(paneTree, sessionId);
+    if (existingPaneId) {
+      setFocusedPaneId(existingPaneId);
+    } else {
+      setPaneTree((prev) => assignSession(prev, focusedPaneId, sessionId));
+    }
     refreshWorkspaces();
+  };
+
+  const splitFocusedPane = (paneId: string, orientation: 'horizontal' | 'vertical') => {
+    setPaneTree((prev) => splitPane(prev, paneId, orientation, 'after', null));
+  };
+
+  const closeFocusedPane = (paneId: string) => {
+    const next = closePane(paneTree, paneId);
+    setPaneTree(next);
+    if (focusedPaneId === paneId) setFocusedPaneId(firstLeafId(next));
+  };
+
+  const resizePane = (splitId: string, sizes: [number, number]) => {
+    setPaneTree((prev) => updateSizes(prev, splitId, sizes));
+  };
+
+  /** A session dragged out of the sidebar and dropped on a pane — `center`
+   * just replaces that pane's session, an edge splits it in the matching
+   * direction with the dropped session filling the new half. Focus follows
+   * the drop so a follow-up sidebar click targets where the user just
+   * placed something, not wherever was focused before the drag. */
+  const dropSessionOnPane = (paneId: string, sessionId: string, zone: DropZone) => {
+    if (zone === 'center') {
+      setPaneTree((prev) => assignSession(prev, paneId, sessionId));
+      setFocusedPaneId(paneId);
+      return;
+    }
+    const orientation = zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
+    const position = zone === 'left' || zone === 'top' ? 'before' : 'after';
+    const newPaneId = crypto.randomUUID();
+    setPaneTree((prev) => splitPane(prev, paneId, orientation, position, sessionId, newPaneId));
+    setFocusedPaneId(newPaneId);
   };
 
   const createWorkspace = (opts: CreateWorkspaceOpts): Promise<CreateWorkspaceResult> => {
@@ -178,6 +233,7 @@ export default function App() {
       baseBranch: opts.baseBranch || undefined,
       parentWorkspaceId: opts.parentWorkspaceId,
       adapterId: opts.adapterId,
+      name: opts.name,
       cols: 80,
       rows: 24,
     });
@@ -187,23 +243,33 @@ export default function App() {
   /** Adds a session to an existing workspace — just the plain, generic
    * `session.create` message pointed at that workspace's worktree; a
    * workspace can have any number of these at once. */
-  const createSession = (cwd: string, adapterId: string) => {
+  const createSession = (cwd: string, adapterId: string, name?: string) => {
     client.send({
       type: 'session.create',
       requestId: crypto.randomUUID(),
       adapterId,
       cwd,
+      name,
       cols: 80,
       rows: 24,
     });
   };
 
-  const killSession = (sessionId: string) => {
-    client.send({ type: 'session.kill', sessionId });
-  };
-
   const removeSession = (sessionId: string) => {
     client.send({ type: 'session.remove', sessionId });
+  };
+
+  /** Claude Code has no external rename API — the only way to change a
+   * session's name from outside is to literally type `/rename` into its own
+   * prompt, same as the user would. This is the actual injection boundary,
+   * so control characters are stripped here (not just trusted from the
+   * caller) — otherwise a stray `\n`/`\r` in `name` would inject extra
+   * keystrokes into a live shell beyond the rename itself. */
+  const renameSession = (sessionId: string, name: string) => {
+    // eslint-disable-next-line no-control-regex
+    const sanitized = name.replace(/[\r\n\x00-\x1f\x7f]/g, '').trim();
+    if (!sanitized) return;
+    client.send({ type: 'session.input', sessionId, data: `/rename ${sanitized}\r` });
   };
 
   const addProject = (repoPath: string) => {
@@ -230,33 +296,50 @@ export default function App() {
     client.send({ type: 'workspace.remove', workspaceId });
   };
 
-  const selected = sessions.find((s) => s.id === selectedId) ?? null;
+  // The sidebar highlights whichever session is showing in the *focused*
+  // pane — with no splits that's just the one pane there is.
+  const focusedPane = findPane(paneTree, focusedPaneId);
+  const selectedId = focusedPane?.type === 'leaf' ? focusedPane.sessionId : null;
+  const multiplePanes = paneTree.type !== 'leaf';
+  // Every session on screen right now, not just the focused one — with
+  // split panes, two sessions can be visible side by side at once, and the
+  // sidebar needs to mark both, not just whichever pane has focus.
+  const visibleSessionIds = collectVisibleSessionIds(paneTree);
 
   return (
-    <div className="app-shell">
-      <TitleBar
-        sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-      />
-      <div className="layout">
+    <SidebarProvider
+      className="h-full w-full flex-col"
+      style={{ '--sidebar-width': '300px' } as React.CSSProperties}
+    >
+      <TitleBar />
+      {/* shadcn's `Sidebar` renders its visible card as `position: fixed`,
+       * anchored to the browser viewport by default — that ignores our
+       * custom `TitleBar` sitting above this row, so the sidebar rendered
+       * too tall and overlapped it. `will-change-transform` makes this row
+       * the containing block for that fixed element instead (a standard,
+       * spec'd escape hatch — `will-change: transform` is explicitly one of
+       * the properties that scopes `position: fixed` descendants to the
+       * nearest ancestor that sets it), so the sidebar is correctly
+       * clipped to this row's own bounds. */}
+      <div className="flex min-h-0 flex-1 gap-2.5 bg-background p-2.5 will-change-transform">
         <Sidebar
           adapters={adapters}
           workspaces={workspaces}
           projects={projects}
           sessions={sessions}
           selectedId={selectedId}
+          visibleSessionIds={visibleSessionIds}
           connState={connState}
           daemonPort={client.info?.port ?? null}
           isTauri={isTauriEnv()}
           lastError={lastError}
           lastErrorCode={lastErrorCode}
-          collapsed={sidebarCollapsed}
           branches={branches}
           onSelect={selectSession}
           onCreateWorkspace={createWorkspace}
           onCreateSession={createSession}
-          onKillSession={killSession}
           onRemoveSession={removeSession}
+          onRenameSession={renameSession}
           onSyncWorkspace={syncWorkspace}
           onRemoveWorkspace={removeWorkspace}
           onFetchBranches={fetchBranches}
@@ -265,36 +348,21 @@ export default function App() {
           onRemoveProject={removeProject}
         />
 
-        <main className="panel">
-          {selected ? (
-            <>
-              <header className="panel-header">
-                <span className={`lamp ${selected.status}`} />
-                <div className="panel-title">
-                  <strong className="mono">{selected.title}</strong>
-                </div>
-                <span className="mono muted panel-status">
-                  {t(selected.status === 'running' ? 'session.status.running' : 'session.status.exited')}
-                </span>
-                {selected.status === 'running' ? (
-                  <button
-                    className="panel-btn"
-                    onClick={() => client.send({ type: 'session.kill', sessionId: selected.id })}
-                  >
-                    {t('session.action.kill')}
-                  </button>
-                ) : null}
-              </header>
-              <TerminalView client={client} session={selected} />
-            </>
-          ) : (
-            <div className="empty">
-              <h2>{t('panel.empty.title')}</h2>
-              <p>{t('panel.empty.hint')}</p>
-            </div>
-          )}
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)]">
+          <PaneView
+            node={paneTree}
+            sessions={sessions}
+            client={client}
+            focusedPaneId={focusedPaneId}
+            multiplePanes={multiplePanes}
+            onFocus={setFocusedPaneId}
+            onSplit={splitFocusedPane}
+            onClose={closeFocusedPane}
+            onSizesChange={resizePane}
+            onDropSession={dropSessionOnPane}
+          />
         </main>
       </div>
-    </div>
+    </SidebarProvider>
   );
 }

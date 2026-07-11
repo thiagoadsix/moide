@@ -1,22 +1,127 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   APP_DIR_NAME,
-  APP_DISPLAY_NAME,
-  slugBranch,
   type AdapterInfo,
   type ProjectInfo,
   type SessionInfo,
   type WorkspaceInfo,
 } from '@moide/protocol';
 import { isTauriEnv, type ConnState } from '../lib/daemon';
+import { SESSION_DRAG_MIME_TYPE } from '../lib/pane-tree';
 import { useI18n } from '../i18n/I18nProvider';
 import { LOCALES } from '../i18n/translations';
 import { useLocaleFade } from '../i18n/useLocaleFade';
-import { Combobox } from './Combobox';
-import { ChevronLeftIcon, FolderIcon, GitBranchIcon, GlobeIcon } from './icons';
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from './ui/combobox';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from './ui/alert-dialog';
+import { Checkbox } from './ui/checkbox';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
+import { Label } from './ui/label';
+import {
+  Sidebar as SidebarRoot,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubItem,
+  SidebarRail,
+} from './ui/sidebar';
+import {
+  ChevronLeftIcon,
+  FolderIcon,
+  GitBranchIcon,
+  GlobeIcon,
+  PencilIcon,
+  PlusIcon,
+} from './icons';
+import { Lamp } from './Lamp';
+import { generateRandomName } from '../lib/random-name';
+import { cn } from '../lib/utils';
 
 const LAST_REPO_STORAGE_KEY = `${APP_DIR_NAME}.lastRepoPath`;
+/** "Don't ask again" from the naming dialog — once set, every new session
+ * silently gets a random name instead of prompting. */
+const AUTO_NAME_STORAGE_KEY = `${APP_DIR_NAME}.autoNameSessions`;
+
+const fieldClass = 'flex items-center gap-1.5';
+const fieldInputClass =
+  'w-full min-w-0 flex-1 rounded-sm border border-border bg-muted px-[9px] py-[7px] text-[12.5px] text-foreground placeholder:text-dim disabled:cursor-not-allowed disabled:opacity-[0.55]';
+const fieldBrowseBtnClass =
+  'flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border border-border bg-muted text-muted-foreground transition-colors duration-[120ms] ease hover:bg-card hover:text-foreground';
+const navItemBase =
+  'flex w-full cursor-pointer items-center gap-2 rounded-sm border border-transparent bg-transparent px-2 py-[7px] text-left text-[13px] font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-40 enabled:hover:bg-sidebar-accent';
+const navItemSelected = 'border-dim bg-sidebar-accent';
+const navItemPrimary =
+  'border-primary bg-primary text-primary-foreground enabled:hover:border-[#f4f4f5] enabled:hover:bg-[#f4f4f5] disabled:opacity-40';
+const navItemLabelClass = 'min-w-0 flex-1 truncate';
+const rowXBase =
+  'cursor-pointer rounded-[4px] border-0 bg-transparent px-[5px] py-0.5 text-[15px] leading-none text-muted-foreground hover:bg-border hover:text-foreground';
+/** Default: hidden until the row it lives in (`group/row`) is hovered, or
+ * the row is already selected — `isSelected` is a plain prop, not a CSS
+ * selector, since selection state is already tracked in React state. */
+const rowXClass = (isSelected: boolean) =>
+  cn(
+    rowXBase,
+    isSelected ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100',
+    'group-data-[collapsible=icon]:hidden',
+  );
+/** Project-header actions are always visible — never hover-gated. Hidden in
+ * icon-rail mode along with the rest of the row chrome, see `collapsible`
+ * on `SidebarRoot` below. */
+const rowXAlwaysVisibleClass = cn(rowXBase, 'opacity-100', 'group-data-[collapsible=icon]:hidden');
+const rowIconOnlyHiddenClass = 'group-data-[collapsible=icon]:hidden';
+const hintClass = 'mx-1 mt-1 text-[11.5px] leading-[1.45] text-muted-foreground';
+/** The actual clickable content (branch/session name) — deliberately
+ * heavier than the chrome around it (nav labels, badges, hints) so the
+ * thing you'd actually click is what draws the eye first. */
+const sessionTitleClass = 'min-w-0 flex-1 truncate text-[13px] font-medium text-foreground';
+const renameInputClass =
+  'min-w-0 flex-1 rounded-sm border border-dim bg-card px-1.5 py-0.5 text-[13px] font-medium text-foreground outline-none';
+const workspaceBadgeClass =
+  'flex-none rounded-[4px] bg-card px-1 py-px font-mono text-[10px] text-muted-foreground';
+const i18nFadeClass = 'motion-reduce:[animation:none] [animation:i18n-fade-in_160ms_ease]';
+const chevronClass = (collapsed: boolean) =>
+  cn(
+    'size-3.5 flex-none transition-[transform,color] duration-150 ease',
+    collapsed ? '-rotate-180 text-dim' : '-rotate-90 text-foreground',
+  );
+
+/** Strips control characters and trims — the rename field's value ends up
+ * literally typed into a live PTY (see `App.tsx`'s `onRenameSession`), so a
+ * stray `\n`/`\r` in it would inject extra keystrokes beyond the rename
+ * itself. Applied here too (not just at the injection point) purely so the
+ * empty-after-sanitizing case can cancel instead of submitting. */
+function sanitizeRenameInput(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\r\n\x00-\x1f\x7f]/g, '').trim();
+}
 
 export interface CreateWorkspaceOpts {
   repoPath: string;
@@ -24,6 +129,7 @@ export interface CreateWorkspaceOpts {
   baseBranch: string;
   parentWorkspaceId?: string;
   adapterId: string;
+  name?: string;
 }
 
 export interface CreateWorkspaceResult {
@@ -40,6 +146,10 @@ interface Props {
   projects: ProjectInfo[];
   sessions: SessionInfo[];
   selectedId: string | null;
+  /** Every session currently showing in some pane (split panes can put more
+   * than one on screen at once) — a session in here but not `selectedId`
+   * gets the lighter "visible, not focused" treatment. */
+  visibleSessionIds: Set<string>;
   connState: ConnState;
   daemonPort: number | null;
   isTauri: boolean;
@@ -47,10 +157,6 @@ interface Props {
   /** Error code alongside `lastError` — specifically checked for
    * `not_a_repo` to offer the inline "initialize it?" prompt. */
   lastErrorCode: string | null;
-  /** Owned by App.tsx — the sidebar fully retracts when collapsed, so the
-   * toggle that controls it lives in the title bar instead, outside this
-   * component's own DOM. */
-  collapsed: boolean;
   /** Local branches of the currently-typed repo path, for the base-branch
    * datalist — refreshed as the user edits/browses to a repo. */
   branches: string[];
@@ -58,9 +164,11 @@ interface Props {
   onCreateWorkspace(opts: CreateWorkspaceOpts): Promise<CreateWorkspaceResult>;
   /** Adds a session to an existing workspace — a workspace can have any
    * number of these running at once. */
-  onCreateSession(cwd: string, adapterId: string): void;
-  onKillSession(sessionId: string): void;
+  onCreateSession(cwd: string, adapterId: string, name?: string): void;
   onRemoveSession(sessionId: string): void;
+  /** Claude Code only — see `App.tsx`'s `renameSession` for why this can't
+   * apply to other adapters. */
+  onRenameSession(sessionId: string, name: string): void;
   onSyncWorkspace(workspaceId: string): void;
   onRemoveWorkspace(workspaceId: string): void;
   onFetchBranches(repoPath: string): void;
@@ -82,12 +190,12 @@ export function Sidebar(props: Props) {
     projects,
     sessions,
     selectedId,
+    visibleSessionIds,
     connState,
     daemonPort,
     isTauri,
     lastError,
     lastErrorCode,
-    collapsed,
     branches,
   } = props;
   const { locale, setLocale, t } = useI18n();
@@ -113,6 +221,68 @@ export function Sidebar(props: Props) {
    * session" (only needed when there's more than one available adapter to
    * choose between — a single one creates immediately, no picker). */
   const [newSessionPickerFor, setNewSessionPickerFor] = useState<string | null>(null);
+  /** Workspace pending removal confirmation — removing kills every session
+   * running in it and deletes the worktree from disk, so the × button opens
+   * this dialog instead of calling onRemoveWorkspace directly. */
+  const [confirmRemoveWorkspace, setConfirmRemoveWorkspace] = useState<WorkspaceInfo | null>(null);
+  /** Session id currently showing the inline rename `<input>` in place of
+   * its title — Claude Code sessions only, see `Props.onRenameSession`. */
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  /** Purely cosmetic (dims the row being dragged) — the drop itself is
+   * handled by the target pane reading `dataTransfer`, not this state. */
+  const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
+  /** A create action waiting on the naming dialog — nothing is actually
+   * created until it's confirmed. `null` when the dialog is closed. */
+  const [pendingCreate, setPendingCreate] = useState<
+    | null
+    | { kind: 'workspace'; opts: Omit<CreateWorkspaceOpts, 'name'> }
+    | { kind: 'session'; cwd: string; adapterId: string }
+  >(null);
+  const [namingValue, setNamingValue] = useState('');
+  const [autoNameChecked, setAutoNameChecked] = useState(false);
+  const namingInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (pendingCreate) namingInputRef.current?.select();
+  }, [pendingCreate]);
+
+  const isAutoNamingEnabled = () => localStorage.getItem(AUTO_NAME_STORAGE_KEY) === '1';
+
+  const openNamingDialog = (pending: NonNullable<typeof pendingCreate>) => {
+    setPendingCreate(pending);
+    setNamingValue(generateRandomName());
+    setAutoNameChecked(false);
+  };
+
+  /** Either creates a session directly (a "don't ask again" reflex — no
+   * added latency versus today) or opens the naming dialog first. Shared by
+   * both "+ New session" paths (single-adapter immediate create and the
+   * multi-adapter picker). */
+  const triggerCreateSession = (cwd: string, adapterId: string) => {
+    if (isAutoNamingEnabled()) {
+      props.onCreateSession(cwd, adapterId, generateRandomName());
+    } else {
+      openNamingDialog({ kind: 'session', cwd, adapterId });
+    }
+  };
+
+  const confirmNaming = () => {
+    if (!pendingCreate) return;
+    const name = namingValue.trim().slice(0, 60) || generateRandomName();
+    if (autoNameChecked) localStorage.setItem(AUTO_NAME_STORAGE_KEY, '1');
+    if (pendingCreate.kind === 'workspace') {
+      finishCreateWorkspace(pendingCreate.opts, name);
+    } else {
+      props.onCreateSession(pendingCreate.cwd, pendingCreate.adapterId, name);
+    }
+    setPendingCreate(null);
+  };
+
+  useEffect(() => {
+    if (renamingSessionId) renameInputRef.current?.focus();
+  }, [renamingSessionId]);
 
   const toggleSetMember = (set: Set<string>, id: string): Set<string> => {
     const next = new Set(set);
@@ -125,16 +295,6 @@ export function Sidebar(props: Props) {
     branch.trim() !== '' &&
     workspaces.some((w) => w.repoPath === repoPath.trim() && w.branch === branch.trim());
 
-  // Worktrees are never typed/browsed — the daemon is the sole authority on
-  // where one lands, always under `.worktrees/` (nested inside the parent's
-  // own directory for a child workspace). This mirrors that computation
-  // purely for a live preview before submitting.
-  const worktreePathPreview =
-    repoPath.trim() && branch.trim()
-      ? `${branchOffParent ? branchOffParent.worktreePath : `${repoPath.trim()}/.worktrees`}/${slugBranch(branch)}`
-      : '';
-
-  const taglineRef = useLocaleFade<HTMLParagraphElement>();
   const notTauriHintRef = useLocaleFade<HTMLParagraphElement>();
   const languageLabelRef = useLocaleFade<HTMLSpanElement>();
   const statusLabelRef = useLocaleFade<HTMLSpanElement>();
@@ -175,31 +335,40 @@ export function Sidebar(props: Props) {
     setFormOpen(true);
   };
 
-  const submitCreate = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmedRepoPath = repoPath.trim();
-    if (!trimmedRepoPath || !branch.trim() || !adapterId || branchInUse) {
-      return;
-    }
+  const finishCreateWorkspace = async (opts: Omit<CreateWorkspaceOpts, 'name'>, name: string) => {
     setSubmitting(true);
-    const result = await props.onCreateWorkspace({
-      repoPath: trimmedRepoPath,
-      branch: branch.trim(),
-      baseBranch: baseBranch.trim(),
-      parentWorkspaceId: branchOffParent?.id,
-      adapterId,
-    });
+    const result = await props.onCreateWorkspace({ ...opts, name });
     setSubmitting(false);
     // Only clear/close on success — on failure (e.g. not_a_repo, or the
     // daemon rejecting the path for some other reason) the form stays open
     // with the entered values so the error is visible and fixable, instead
     // of silently closing and looking like nothing happened.
     if (result.ok) {
-      localStorage.setItem(LAST_REPO_STORAGE_KEY, trimmedRepoPath);
+      localStorage.setItem(LAST_REPO_STORAGE_KEY, opts.repoPath);
       setBranch('');
       setBaseBranch('');
       setBranchOffParent(null);
       setFormOpen(false);
+    }
+  };
+
+  const submitCreate = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedRepoPath = repoPath.trim();
+    if (!trimmedRepoPath || !branch.trim() || !adapterId || branchInUse) {
+      return;
+    }
+    const opts: Omit<CreateWorkspaceOpts, 'name'> = {
+      repoPath: trimmedRepoPath,
+      branch: branch.trim(),
+      baseBranch: baseBranch.trim(),
+      parentWorkspaceId: branchOffParent?.id,
+      adapterId,
+    };
+    if (isAutoNamingEnabled()) {
+      finishCreateWorkspace(opts, generateRandomName());
+    } else {
+      openNamingDialog({ kind: 'workspace', opts });
     }
   };
 
@@ -215,6 +384,28 @@ export function Sidebar(props: Props) {
   const browseNewProjectPath = async () => {
     const picked = await open({ directory: true, multiple: false });
     if (typeof picked === 'string') setNewProjectPath(picked);
+  };
+
+  const startRename = (session: SessionInfo) => {
+    setRenamingSessionId(session.id);
+    setRenameValue(session.title);
+  };
+
+  const cancelRename = () => {
+    setRenamingSessionId(null);
+    setRenameValue('');
+  };
+
+  const submitRename = (session: SessionInfo) => {
+    const sanitized = sanitizeRenameInput(renameValue);
+    cancelRename();
+    if (!sanitized || sanitized === session.title) return;
+    props.onRenameSession(session.id, sanitized);
+  };
+
+  const onRenameInputKeyDown = (e: KeyboardEvent<HTMLInputElement>, session: SessionInfo) => {
+    if (e.key === 'Enter') submitRename(session);
+    else if (e.key === 'Escape') cancelRename();
   };
 
   // Group workspaces into a parent/child tree (via parentWorkspaceId) so the
@@ -259,13 +450,20 @@ export function Sidebar(props: Props) {
     };
     const availableAdapters = adapters.filter((a) => a.available);
     const pickerOpen = newSessionPickerFor === ws.id;
+    const isRowSelected = Boolean(
+      selectedId && workspaceSessions.some((s) => s.id === selectedId),
+    );
     return (
-      <li key={ws.id}>
+      <SidebarMenuItem key={ws.id}>
         <div
           role="button"
           tabIndex={0}
           title={ws.branch}
-          className={`session-row ${selectedId && workspaceSessions.some((s) => s.id === selectedId) ? 'selected' : ''}`}
+          className={cn(
+            'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border border-transparent px-2 py-1.5',
+            isRowSelected ? 'border-border bg-sidebar-accent' : 'hover:bg-sidebar-accent',
+            'group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
+          )}
           onClick={rowClick}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') rowClick();
@@ -273,36 +471,40 @@ export function Sidebar(props: Props) {
         >
           <button
             type="button"
-            className="workspace-node-toggle"
+            className={cn(
+              'mr-1 flex flex-none cursor-pointer items-center justify-center border-0 bg-transparent p-0',
+              rowIconOnlyHiddenClass,
+            )}
             title={t('workspace.node.toggle')}
             onClick={(e) => {
               e.stopPropagation();
               toggleNode();
             }}
           >
-            <ChevronLeftIcon
-              className={`chevron ${nodeCollapsed ? 'chevron-collapsed' : 'chevron-expanded'}`}
-            />
+            <ChevronLeftIcon className={chevronClass(nodeCollapsed)} />
           </button>
           {depth > 0 ? (
-            <span className="workspace-tree-connector" aria-hidden>
+            <span className={cn('flex-none text-xs leading-none text-dim', rowIconOnlyHiddenClass)} aria-hidden>
               ↳
             </span>
           ) : null}
-          <span className={`lamp ${running ? 'running' : 'exited'}`} />
-          <span className="session-title">{ws.branch}</span>
+          <Lamp status={running ? 'running' : 'exited'} />
+          <span className={cn(sessionTitleClass, rowIconOnlyHiddenClass)}>{ws.branch}</span>
 
           {ws.rebasing ? (
             <button
               type="button"
-              className="workspace-flag workspace-flag-rebasing workspace-flag-btn"
+              className={cn(
+                'flex flex-none cursor-pointer items-center gap-[3px] border-0 bg-transparent p-0 font-mono text-[10px] text-foreground [animation:lamp-pulse_2.4s_ease-in-out_infinite] motion-reduce:[animation:none]',
+                rowIconOnlyHiddenClass,
+              )}
               title={t('workspace.sync.conflict', { count: ws.conflicts.length })}
               onClick={(e) => {
                 e.stopPropagation();
                 setExpandedConflicts((cur) => (cur === ws.id ? null : ws.id));
               }}
             >
-              <GitBranchIcon />
+              <GitBranchIcon className="size-3" />
               <span>{ws.conflicts.length}</span>
             </button>
           ) : (
@@ -310,7 +512,11 @@ export function Sidebar(props: Props) {
               {ws.behind ? (
                 <button
                   type="button"
-                  className="workspace-badge workspace-badge-btn"
+                  className={cn(
+                    workspaceBadgeClass,
+                    'cursor-pointer border-0 hover:bg-border hover:text-foreground',
+                    rowIconOnlyHiddenClass,
+                  )}
                   title={t('workspace.status.behind', { count: ws.behind })}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -322,7 +528,7 @@ export function Sidebar(props: Props) {
               ) : null}
               {ws.ahead ? (
                 <span
-                  className="workspace-badge"
+                  className={cn(workspaceBadgeClass, rowIconOnlyHiddenClass)}
                   title={t('workspace.status.ahead', { count: ws.ahead })}
                 >
                   ↑{ws.ahead}
@@ -331,11 +537,14 @@ export function Sidebar(props: Props) {
             </>
           )}
           {ws.dirty ? (
-            <span className="workspace-dirty" title={t('workspace.status.dirty')} />
+            <span
+              className={cn('size-1.5 flex-none rounded-full bg-dim', rowIconOnlyHiddenClass)}
+              title={t('workspace.status.dirty')}
+            />
           ) : null}
 
           <button
-            className="row-x"
+            className={rowXClass(isRowSelected)}
             title={t('workspace.action.branchOff')}
             onClick={(e) => {
               e.stopPropagation();
@@ -345,7 +554,7 @@ export function Sidebar(props: Props) {
             +
           </button>
           <button
-            className="row-x"
+            className={rowXClass(isRowSelected)}
             title={t('workspace.action.sync', { branch: ws.baseBranch })}
             onClick={(e) => {
               e.stopPropagation();
@@ -355,171 +564,230 @@ export function Sidebar(props: Props) {
             ⟳
           </button>
           <button
-            className="row-x"
+            className={rowXClass(isRowSelected)}
             title={t('workspace.action.remove')}
             onClick={(e) => {
               e.stopPropagation();
-              props.onRemoveWorkspace(ws.id);
+              setConfirmRemoveWorkspace(ws);
             }}
           >
             ×
           </button>
         </div>
         {expandedConflicts === ws.id ? (
-          <div className="workspace-conflict-panel">
-            <p>{t('workspace.sync.conflict', { count: ws.conflicts.length })}</p>
-            <ul>
+          <div className="mt-0.5 mb-1 flex flex-col gap-1 rounded-sm border border-border bg-card p-2">
+            <p className="m-0 text-xs text-foreground">
+              {t('workspace.sync.conflict', { count: ws.conflicts.length })}
+            </p>
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {ws.conflicts.map((f) => (
-                <li key={f} className="mono workspace-conflict-file">
+                <li key={f} className="truncate font-mono text-[11px] text-muted-foreground">
                   {f}
                 </li>
               ))}
             </ul>
-            <p className="hint">{t('workspace.sync.conflict.hint')}</p>
+            <p className={hintClass}>{t('workspace.sync.conflict.hint')}</p>
           </div>
         ) : null}
-        {!nodeCollapsed ? (
-          <ul className="workspace-session-list">
-            {workspaceSessions.map((session) => (
-              <li
-                key={session.id}
-                role="button"
-                tabIndex={0}
-                className={`workspace-session-row ${selectedId === session.id ? 'selected' : ''}`}
-                onClick={() => props.onSelect(session.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') props.onSelect(session.id);
-                }}
-              >
-                <span className={`lamp ${session.status === 'running' ? 'running' : 'exited'}`} />
-                <span className="session-title">
-                  {adapters.find((a) => a.id === session.adapterId)?.label ?? session.adapterId}
-                </span>
-                {session.status === 'running' ? (
-                  <button
-                    className="row-x"
-                    title={t('session.action.kill')}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      props.onKillSession(session.id);
-                    }}
-                  >
-                    ⏻
-                  </button>
+        <Collapsible open={!nodeCollapsed}>
+          <CollapsibleContent>
+            <SidebarMenuSub className="mt-0.5 ml-3 border-transparent px-0">
+              {workspaceSessions.map((session) => {
+                const sessionSelected = selectedId === session.id;
+                // Visible in some pane but not the focused one — split panes
+                // can put more than one session on screen at once, and this
+                // is the only sidebar signal that distinguishes "showing
+                // over there" from "not open anywhere". Deliberately a
+                // dashed neutral border rather than a color accent, to stay
+                // inside the app's grayscale-only rule (color is reserved
+                // for destructive actions).
+                const sessionVisible = !sessionSelected && visibleSessionIds.has(session.id);
+                const isRenaming = renamingSessionId === session.id;
+                const canRename = session.adapterId === 'claude-code' && session.status === 'running';
+                return (
+                  <SidebarMenuSubItem key={session.id}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      draggable={!isRenaming}
+                      className={cn(
+                        'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border border-transparent px-2 py-1 text-[12.5px]',
+                        sessionSelected
+                          ? 'border-border bg-sidebar-accent'
+                          : sessionVisible
+                            ? 'border-dashed border-dim hover:bg-sidebar-accent'
+                            : 'hover:bg-sidebar-accent',
+                        draggingSessionId === session.id && 'opacity-40',
+                      )}
+                      onClick={() => !isRenaming && props.onSelect(session.id)}
+                      onKeyDown={(e) => {
+                        if (!isRenaming && (e.key === 'Enter' || e.key === ' ')) props.onSelect(session.id);
+                      }}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(SESSION_DRAG_MIME_TYPE, session.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggingSessionId(session.id);
+                      }}
+                      onDragEnd={() => setDraggingSessionId(null)}
+                    >
+                      <Lamp status={session.status === 'running' ? 'running' : 'exited'} />
+                      {isRenaming ? (
+                        <input
+                          ref={renameInputRef}
+                          className={renameInputClass}
+                          value={renameValue}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => onRenameInputKeyDown(e, session)}
+                          onBlur={() => submitRename(session)}
+                        />
+                      ) : (
+                        <span className={sessionTitleClass}>{session.title}</span>
+                      )}
+                      {!isRenaming && canRename ? (
+                        <button
+                          className={rowXClass(sessionSelected)}
+                          title={t('session.action.rename')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startRename(session);
+                          }}
+                        >
+                          <PencilIcon className="size-3" />
+                        </button>
+                      ) : null}
+                      {!isRenaming && session.status !== 'running' ? (
+                        <button
+                          className={rowXClass(sessionSelected)}
+                          title={t('session.action.remove')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onRemoveSession(session.id);
+                          }}
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </div>
+                  </SidebarMenuSubItem>
+                );
+              })}
+              <SidebarMenuSubItem className="px-2">
+                {pickerOpen ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {availableAdapters.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={cn(navItemBase, 'w-auto px-2 py-[3px] text-xs')}
+                        onClick={() => {
+                          triggerCreateSession(ws.worktreePath, a.id);
+                          setNewSessionPickerFor(null);
+                        }}
+                      >
+                        <span className={navItemLabelClass}>{a.label}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={rowXAlwaysVisibleClass}
+                      title={t('workspace.form.cancel')}
+                      onClick={() => setNewSessionPickerFor(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
                 ) : (
                   <button
-                    className="row-x"
-                    title={t('session.action.remove')}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      props.onRemoveSession(session.id);
+                    type="button"
+                    className="cursor-pointer border-0 bg-transparent py-[3px] text-xs text-dim hover:text-foreground"
+                    onClick={() => {
+                      if (availableAdapters.length === 1) {
+                        triggerCreateSession(ws.worktreePath, availableAdapters[0].id);
+                      } else if (availableAdapters.length > 1) {
+                        setNewSessionPickerFor(ws.id);
+                      }
                     }}
                   >
-                    ×
+                    + {t('workspace.session.add')}
                   </button>
                 )}
-              </li>
-            ))}
-            <li className="workspace-session-add-row">
-              {pickerOpen ? (
-                <div className="workspace-session-add-picker">
-                  {availableAdapters.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className="nav-item"
-                      onClick={() => {
-                        props.onCreateSession(ws.worktreePath, a.id);
-                        setNewSessionPickerFor(null);
-                      }}
-                    >
-                      <span className="nav-item-label">{a.label}</span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="row-x"
-                    title={t('workspace.form.cancel')}
-                    onClick={() => setNewSessionPickerFor(null)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="workspace-session-add"
-                  onClick={() => {
-                    if (availableAdapters.length === 1) {
-                      props.onCreateSession(ws.worktreePath, availableAdapters[0].id);
-                    } else if (availableAdapters.length > 1) {
-                      setNewSessionPickerFor(ws.id);
-                    }
-                  }}
-                >
-                  + {t('workspace.session.add')}
-                </button>
-              )}
-            </li>
-          </ul>
-        ) : null}
-        {children.length > 0 && !nodeCollapsed ? (
-          <ul className="session-sublist">{children.map((child) => renderWorkspaceNode(child, depth + 1))}</ul>
-        ) : null}
-      </li>
+              </SidebarMenuSubItem>
+            </SidebarMenuSub>
+            {children.length > 0 ? (
+              <SidebarMenuSub className="mt-0.5 ml-3 border-dashed">
+                {children.map((child) => renderWorkspaceNode(child, depth + 1))}
+              </SidebarMenuSub>
+            ) : null}
+          </CollapsibleContent>
+        </Collapsible>
+      </SidebarMenuItem>
     );
   };
 
   return (
-    <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
-      <div className="sidebar-inner">
-        <header className="sidebar-header">
-          <span className="brand-glyph" aria-hidden>
-            🤖
-          </span>
-          <div className="brand-text">
-            <h1>{APP_DISPLAY_NAME}</h1>
-            <p ref={taglineRef} className="i18n-fade">
-              {t('brand.tagline')}
-            </p>
-          </div>
-        </header>
+    <>
+      {/* shadcn's default `h-svh` sizes the sidebar to the *viewport* height,
+       * which overshoots our actual available space by the custom
+       * `TitleBar`'s height even after containing its `fixed` positioning
+       * (see the `will-change-transform` comment in App.tsx) — `svh` is a
+       * viewport unit, unaffected by containing-block changes. `h-full`
+       * makes it 100% of that now-correct container instead. */}
+      <SidebarRoot
+        variant="floating"
+        collapsible="icon"
+        className="h-full text-sidebar-foreground"
+      >
+        <SidebarContent>
+          <SidebarGroup className="flex min-h-0 flex-1 flex-col">
+            <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
+              <GitBranchIcon className="size-3 flex-none opacity-60" />
+              <span>{t('workspace.group.label')}</span>
+            </SidebarGroupLabel>
 
-        <nav className="sidebar-nav">
-          <div className="nav-group nav-group-grow">
-            <p className="nav-group-label">
-              <GitBranchIcon />
-              <span className="nav-group-label-text">{t('workspace.group.label')}</span>
-            </p>
-
-            <button
-              type="button"
-              className="nav-item"
-              onClick={() => {
-                setBranchOffParent(null);
-                setFormOpen((v) => !v);
-              }}
-            >
-              <span className="nav-item-label">{t('workspace.new.action')}</span>
-            </button>
-            <button
-              type="button"
-              className="nav-item"
-              onClick={() => setProjectFormOpen((v) => !v)}
-            >
-              <span className="nav-item-label">{t('workspace.project.add')}</span>
-            </button>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className={navItemBase}
+                  tooltip={t('workspace.new.action')}
+                  onClick={() => {
+                    setBranchOffParent(null);
+                    setFormOpen((v) => !v);
+                  }}
+                >
+                  <PlusIcon className="size-3.5 flex-none" />
+                  <span className={cn(navItemLabelClass, rowIconOnlyHiddenClass)}>
+                    {t('workspace.new.action')}
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className={navItemBase}
+                  tooltip={t('workspace.project.add')}
+                  onClick={() => setProjectFormOpen((v) => !v)}
+                >
+                  <FolderIcon className="size-3.5 flex-none" />
+                  <span className={cn(navItemLabelClass, rowIconOnlyHiddenClass)}>
+                    {t('workspace.project.add')}
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
 
             {formOpen ? (
-              <form className="workspace-form" onSubmit={submitCreate}>
+              <form
+                className="mt-1.5 mb-2.5 flex flex-col gap-1.5 rounded-md border border-border bg-muted p-2"
+                onSubmit={submitCreate}
+              >
                 {branchOffParent ? (
-                  <p className="hint workspace-form-parent-hint">
+                  <p className={cn(hintClass, 'mx-0 mt-0 mb-0.5 rounded-sm border border-border bg-card px-2 py-1.5')}>
                     {t('workspace.form.branchingFrom', { branch: branchOffParent.branch })}
                   </p>
                 ) : null}
-                <div className="field">
+                <div className={fieldClass}>
                   <input
-                    className="mono"
+                    className={cn(fieldInputClass, 'font-mono')}
                     value={repoPath}
                     onChange={(e) => setRepoPath(e.target.value)}
                     placeholder={t('workspace.form.repoPath.placeholder')}
@@ -529,93 +797,105 @@ export function Sidebar(props: Props) {
                   {isTauri ? (
                     <button
                       type="button"
-                      className="field-browse-btn"
+                      className={fieldBrowseBtnClass}
                       title={t('workspace.form.browse')}
                       onClick={browseRepoPath}
                     >
-                      <FolderIcon />
+                      <FolderIcon className="size-3.5" />
                     </button>
                   ) : null}
                 </div>
-                <div className="field">
+                <div className={fieldClass}>
                   <Combobox
+                    items={branches}
+                    inputValue={branch}
+                    onInputValueChange={setBranch}
                     value={branch}
-                    onChange={setBranch}
-                    options={branches}
-                    placeholder={t('workspace.form.branch.placeholder')}
-                    ariaLabel={t('workspace.form.branch.label')}
-                  />
+                    onValueChange={(v) => setBranch(v ?? '')}
+                  >
+                    <ComboboxInput
+                      placeholder={t('workspace.form.branch.placeholder')}
+                      aria-label={t('workspace.form.branch.label')}
+                    />
+                    <ComboboxContent>
+                      <ComboboxEmpty>{t('workspace.form.branch.noMatches')}</ComboboxEmpty>
+                      <ComboboxList>
+                        {(item: string) => <ComboboxItem key={item} value={item}>{item}</ComboboxItem>}
+                      </ComboboxList>
+                    </ComboboxContent>
+                  </Combobox>
                 </div>
-                {branchInUse ? <p className="hint">{t('workspace.form.branchInUse')}</p> : null}
-                <div className="field">
-                  <input
-                    className="mono"
-                    value={worktreePathPreview}
-                    aria-label={t('workspace.form.worktreePath.label')}
-                    disabled
-                  />
-                </div>
-                <div className="field">
+                {branchInUse ? <p className={hintClass}>{t('workspace.form.branchInUse')}</p> : null}
+                <div className={fieldClass}>
                   <Combobox
+                    items={branches}
+                    inputValue={baseBranch}
+                    onInputValueChange={setBaseBranch}
                     value={baseBranch}
-                    onChange={setBaseBranch}
-                    options={branches}
-                    placeholder={t('workspace.form.baseBranch.placeholder')}
-                    ariaLabel={t('workspace.form.baseBranch.label')}
+                    onValueChange={(v) => setBaseBranch(v ?? '')}
                     disabled={branchOffParent !== null}
-                  />
+                  >
+                    <ComboboxInput
+                      placeholder={t('workspace.form.baseBranch.placeholder')}
+                      aria-label={t('workspace.form.baseBranch.label')}
+                    />
+                    <ComboboxContent>
+                      <ComboboxEmpty>{t('workspace.form.branch.noMatches')}</ComboboxEmpty>
+                      <ComboboxList>
+                        {(item: string) => <ComboboxItem key={item} value={item}>{item}</ComboboxItem>}
+                      </ComboboxList>
+                    </ComboboxContent>
+                  </Combobox>
                 </div>
                 {branchOffParent ? (
-                  <p className="hint">{t('workspace.form.baseBranchLocked')}</p>
+                  <p className={hintClass}>{t('workspace.form.baseBranchLocked')}</p>
                 ) : null}
 
-                <div className="workspace-adapter-picker">
+                <div className="flex flex-col gap-1">
                   {adapters.map((adapter) => (
                     <button
                       key={adapter.id}
                       type="button"
-                      className={
-                        adapter.id === adapterId ? 'nav-item nav-item-selected' : 'nav-item'
-                      }
+                      className={cn(navItemBase, adapter.id === adapterId && navItemSelected)}
                       disabled={!adapter.available}
                       title={adapter.label}
                       onClick={() => setAdapterId(adapter.id)}
                     >
-                      <span className="nav-item-label">{adapter.label}</span>
+                      <span className={navItemLabelClass}>{adapter.label}</span>
                     </button>
                   ))}
                 </div>
 
                 {lastErrorCode === 'not_a_repo' ? (
-                  <div className="workspace-init-prompt">
-                    <p>{t('workspace.form.notARepo')}</p>
+                  <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-card p-2">
+                    <p className="m-0 text-xs text-muted-foreground">{t('workspace.form.notARepo')}</p>
                     <button
                       type="button"
-                      className="nav-item nav-item-primary"
+                      className={cn(navItemBase, navItemPrimary, 'w-auto justify-center')}
                       onClick={() => props.onInitRepo(repoPath.trim())}
                     >
-                      <span className="nav-item-label">{t('workspace.form.initRepo')}</span>
+                      <span className={navItemLabelClass}>{t('workspace.form.initRepo')}</span>
                     </button>
                   </div>
                 ) : null}
 
-                <div className="workspace-form-actions">
+                <div className="mt-0.5 flex gap-1.5">
                   <button
                     type="button"
-                    className="nav-item"
+                    className={cn(navItemBase, 'w-auto flex-1 justify-center')}
                     onClick={() => {
                       setFormOpen(false);
                       setBranchOffParent(null);
                     }}
                   >
-                    <span className="nav-item-label">{t('workspace.form.cancel')}</span>
+                    <span className={navItemLabelClass}>{t('workspace.form.cancel')}</span>
                   </button>
                   <button
                     type="submit"
-                    className="nav-item nav-item-primary"
+                    className={cn(navItemBase, navItemPrimary, 'w-auto flex-1 justify-center')}
                     disabled={!repoPath.trim() || !branch.trim() || !adapterId || branchInUse || submitting}
                   >
-                    <span className="nav-item-label">
+                    <span className={navItemLabelClass}>
                       {submitting ? t('workspace.form.submitting') : t('workspace.form.submit')}
                     </span>
                   </button>
@@ -624,10 +904,13 @@ export function Sidebar(props: Props) {
             ) : null}
 
             {projectFormOpen ? (
-              <form className="workspace-form" onSubmit={submitAddProject}>
-                <div className="field">
+              <form
+                className="mt-1.5 mb-2.5 flex flex-col gap-1.5 rounded-md border border-border bg-muted p-2"
+                onSubmit={submitAddProject}
+              >
+                <div className={fieldClass}>
                   <input
-                    className="mono"
+                    className={cn(fieldInputClass, 'font-mono')}
                     value={newProjectPath}
                     onChange={(e) => setNewProjectPath(e.target.value)}
                     placeholder={t('workspace.form.repoPath.placeholder')}
@@ -637,7 +920,7 @@ export function Sidebar(props: Props) {
                   {isTauri ? (
                     <button
                       type="button"
-                      className="field-browse-btn"
+                      className={fieldBrowseBtnClass}
                       title={t('workspace.form.browse')}
                       onClick={browseNewProjectPath}
                     >
@@ -645,115 +928,159 @@ export function Sidebar(props: Props) {
                     </button>
                   ) : null}
                 </div>
-                <div className="workspace-form-actions">
+                <div className="mt-0.5 flex gap-1.5">
                   <button
                     type="button"
-                    className="nav-item"
+                    className={cn(navItemBase, 'w-auto flex-1 justify-center')}
                     onClick={() => setProjectFormOpen(false)}
                   >
-                    <span className="nav-item-label">{t('workspace.form.cancel')}</span>
+                    <span className={navItemLabelClass}>{t('workspace.form.cancel')}</span>
                   </button>
                   <button
                     type="submit"
-                    className="nav-item nav-item-primary"
+                    className={cn(navItemBase, navItemPrimary, 'w-auto flex-1 justify-center')}
                     disabled={!newProjectPath.trim()}
                   >
-                    <span className="nav-item-label">{t('workspace.project.submit')}</span>
+                    <span className={navItemLabelClass}>{t('workspace.project.submit')}</span>
                   </button>
                 </div>
               </form>
             ) : null}
 
-            <ul className="session-list">
+            <SidebarMenu className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
               {projects.length === 0 ? (
-                <li className="session-empty">{t('workspace.list.empty')}</li>
+                <li className="px-2 py-1 text-[12.5px] text-muted-foreground">{t('workspace.list.empty')}</li>
               ) : (
                 projects.map((project) => {
                   const projectWorkspaces = rootWorkspacesByRepo.get(project.repoPath) ?? [];
                   const projectCollapsed = collapsedProjects.has(project.id);
                   return (
-                    <li key={project.id} className="workspace-project-block">
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        className="workspace-project"
-                        onClick={() =>
-                          setCollapsedProjects((prev) => toggleSetMember(prev, project.id))
+                    <SidebarMenuItem
+                      key={project.id}
+                      className="[&+&]:mt-1 [&+&]:border-t [&+&]:border-border [&+&]:pt-1"
+                    >
+                      <Collapsible
+                        open={!projectCollapsed}
+                        onOpenChange={(open) =>
+                          setCollapsedProjects((prev) => {
+                            const next = new Set(prev);
+                            if (open) next.delete(project.id);
+                            else next.add(project.id);
+                            return next;
+                          })
                         }
-                        onKeyDown={(e) => {
-                          if (e.key !== 'Enter' && e.key !== ' ') return;
-                          setCollapsedProjects((prev) => toggleSetMember(prev, project.id));
-                        }}
                       >
-                        <ChevronLeftIcon
-                          className={`chevron ${projectCollapsed ? 'chevron-collapsed' : 'chevron-expanded'}`}
-                        />
-                        <FolderIcon />
-                        <span className="workspace-project-name" title={project.repoPath}>
-                          {project.name}
-                        </span>
-                        <button
-                          type="button"
-                          className="row-x"
-                          title={t('workspace.new.action')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openFormForProject(project.repoPath);
-                          }}
-                        >
-                          +
-                        </button>
-                        <button
-                          type="button"
-                          className="row-x"
-                          title={t('workspace.project.remove')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            props.onRemoveProject(project.id);
-                          }}
-                        >
-                          ×
-                        </button>
-                      </div>
-                      {!projectCollapsed ? (
-                        projectWorkspaces.length === 0 ? (
-                          <p className="workspace-project-empty">{t('workspace.list.empty')}</p>
-                        ) : (
-                          <ul className="workspace-project-tree">
-                            {projectWorkspaces.map((ws) => renderWorkspaceNode(ws, 0))}
-                          </ul>
-                        )
-                      ) : null}
-                    </li>
+                        <CollapsibleTrigger asChild>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            title={project.name}
+                            className="group/proj flex cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+                            onKeyDown={(e) => {
+                              // A plain div doesn't get native button
+                              // Enter/Space activation the way
+                              // CollapsibleTrigger's default `<button>`
+                              // rendering would — restored manually here
+                              // since `asChild` swaps it for this div.
+                              if (e.key !== 'Enter' && e.key !== ' ') return;
+                              e.preventDefault();
+                              setCollapsedProjects((prev) => toggleSetMember(prev, project.id));
+                            }}
+                          >
+                            <ChevronLeftIcon
+                              className={cn(
+                                chevronClass(projectCollapsed),
+                                projectCollapsed && 'group-hover/proj:text-foreground',
+                                rowIconOnlyHiddenClass,
+                              )}
+                            />
+                            <FolderIcon className="size-[13px] flex-none opacity-75" />
+                            <span
+                              className={cn(
+                                'min-w-0 flex-1 truncate font-medium text-foreground',
+                                rowIconOnlyHiddenClass,
+                              )}
+                              title={project.repoPath}
+                            >
+                              {project.name}
+                            </span>
+                            <button
+                              type="button"
+                              className={rowXAlwaysVisibleClass}
+                              title={t('workspace.new.action')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openFormForProject(project.repoPath);
+                              }}
+                            >
+                              +
+                            </button>
+                            <button
+                              type="button"
+                              className={rowXAlwaysVisibleClass}
+                              title={t('workspace.project.remove')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                props.onRemoveProject(project.id);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          {projectWorkspaces.length === 0 ? (
+                            <p className="m-0 px-2 pt-0.5 pb-1 text-xs text-dim">{t('workspace.list.empty')}</p>
+                          ) : (
+                            <SidebarMenu>{projectWorkspaces.map((ws) => renderWorkspaceNode(ws, 0))}</SidebarMenu>
+                          )}
+                        </CollapsibleContent>
+                      </Collapsible>
+                    </SidebarMenuItem>
                   );
                 })
               )}
-            </ul>
-          </div>
-        </nav>
+            </SidebarMenu>
+          </SidebarGroup>
+        </SidebarContent>
 
-        <footer className="sidebar-footer">
+        <SidebarFooter>
           {lastError && lastErrorCode !== 'not_a_repo' ? (
-            <p className="error-banner">{lastError}</p>
+            <p
+              className={cn(
+                'm-0 block rounded-sm border border-border bg-muted px-[9px] py-[7px] text-xs text-foreground [animation:banner-in_180ms_ease] motion-reduce:[animation:none]',
+                rowIconOnlyHiddenClass,
+              )}
+            >
+              {lastError}
+            </p>
           ) : null}
           {!isTauri ? (
-            <p ref={notTauriHintRef} className="hint i18n-fade">
+            <p ref={notTauriHintRef} className={cn(hintClass, i18nFadeClass, rowIconOnlyHiddenClass)}>
               {t('daemon.notTauri')}
             </p>
           ) : null}
 
-          <div className="footer-row">
-            <span className="footer-row-icon">
-              <GlobeIcon />
+          <div
+            className={cn(
+              'flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground',
+              rowIconOnlyHiddenClass,
+            )}
+          >
+            <span className="flex flex-none">
+              <GlobeIcon className="size-3.5 opacity-75" />
             </span>
-            <span ref={languageLabelRef} className="footer-row-label i18n-fade">
+            <span ref={languageLabelRef} className={cn('min-w-0 flex-1 truncate', i18nFadeClass)}>
               {t('language.label')}
             </span>
-            <div className="locale-switch">
+            <div className="flex flex-none gap-1">
               {LOCALES.map((l) => (
                 <button
                   key={l}
-                  className={l === locale ? 'locale-btn active' : 'locale-btn'}
+                  className={cn(
+                    'cursor-pointer rounded-[5px] border border-border bg-transparent px-[7px] py-1 font-mono text-[10px] font-semibold tracking-[0.05em] text-muted-foreground transition-[background-color,border-color,color,transform] duration-[120ms] ease hover:border-dim hover:text-foreground active:scale-[0.92]',
+                    l === locale && 'border-dim bg-muted text-foreground',
+                  )}
                   onClick={() => setLocale(l)}
                 >
                   {l === 'en' ? 'EN' : 'PT'}
@@ -762,23 +1089,136 @@ export function Sidebar(props: Props) {
             </div>
           </div>
 
-          <div className="status-row">
-            <span className="status-avatar">
-              <span className={`lamp ${connState === 'connected' ? 'running' : 'exited'}`} />
+          <div
+            title={t(CONN_LABEL_KEY[connState])}
+            className="flex items-center justify-center rounded-md border border-border bg-muted px-2 py-[7px] group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0"
+          >
+            <span className="flex size-[26px] flex-none items-center justify-center rounded-sm border border-border bg-card">
+              <Lamp status={connState === 'connected' ? 'running' : 'exited'} className="mr-0" />
             </span>
-            <div className="status-text">
-              <span ref={statusLabelRef} className="status-label i18n-fade">
+            <div
+              className={cn(
+                'ml-2.5 flex min-w-0 max-w-[400px] flex-1 flex-col gap-px',
+                rowIconOnlyHiddenClass,
+              )}
+            >
+              <span ref={statusLabelRef} className={cn('truncate text-[12.5px] text-foreground', i18nFadeClass)}>
                 {t(CONN_LABEL_KEY[connState])}
               </span>
               {connState === 'connected' && daemonPort ? (
-                <span ref={statusPortRef} className="mono muted status-port i18n-fade">
+                <span
+                  ref={statusPortRef}
+                  className={cn('truncate font-mono text-[10.5px] text-muted-foreground', i18nFadeClass)}
+                >
                   {t('daemon.status.port', { port: daemonPort })}
                 </span>
               ) : null}
             </div>
           </div>
-        </footer>
-      </div>
-    </aside>
+        </SidebarFooter>
+        <SidebarRail />
+      </SidebarRoot>
+
+      <AlertDialog
+        open={confirmRemoveWorkspace !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRemoveWorkspace(null);
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('workspace.removeDialog.title')}</AlertDialogTitle>
+            <AlertDialogDescription className="text-pretty">
+              {confirmRemoveWorkspace ? (
+                <>
+                  {t('workspace.removeDialog.description.before')}{' '}
+                  <strong className="font-medium text-foreground">
+                    {confirmRemoveWorkspace.branch}
+                  </strong>{' '}
+                  {t('workspace.removeDialog.description.after')}{' '}
+                  <strong className="font-semibold text-destructive">
+                    {t('workspace.removeDialog.description.warning')}
+                  </strong>
+                </>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setConfirmRemoveWorkspace(null)}>
+              {t('workspace.form.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmRemoveWorkspace) props.onRemoveWorkspace(confirmRemoveWorkspace.id);
+                setConfirmRemoveWorkspace(null);
+              }}
+            >
+              {t('workspace.removeDialog.confirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog
+        open={pendingCreate !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingCreate(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t('session.naming.title')}</DialogTitle>
+          </DialogHeader>
+          <div className={fieldClass}>
+            <input
+              ref={namingInputRef}
+              className={cn(fieldInputClass, 'font-mono')}
+              value={namingValue}
+              onChange={(e) => setNamingValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  confirmNaming();
+                }
+              }}
+              aria-label={t('session.naming.inputLabel')}
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className={fieldBrowseBtnClass}
+              title={t('session.naming.shuffle')}
+              onClick={() => setNamingValue(generateRandomName())}
+            >
+              ⟳
+            </button>
+          </div>
+          <Label className="flex cursor-pointer items-center gap-2 text-[12px] font-normal text-muted-foreground">
+            <Checkbox
+              checked={autoNameChecked}
+              onCheckedChange={(checked) => setAutoNameChecked(checked === true)}
+            />
+            {t('session.naming.autoAlways')}
+          </Label>
+          <DialogFooter>
+            <button
+              type="button"
+              className={cn(navItemBase, 'w-auto flex-1 justify-center')}
+              onClick={() => setPendingCreate(null)}
+            >
+              <span className={navItemLabelClass}>{t('workspace.form.cancel')}</span>
+            </button>
+            <button
+              type="button"
+              className={cn(navItemBase, navItemPrimary, 'w-auto flex-1 justify-center')}
+              onClick={confirmNaming}
+            >
+              <span className={navItemLabelClass}>{t('session.naming.confirm')}</span>
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

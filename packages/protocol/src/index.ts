@@ -123,6 +123,9 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     requestId: z.string(),
     adapterId: z.string(),
     cwd: z.string().optional(),
+    /** Set at launch (e.g. via Claude Code's `-n/--name`) rather than
+     * renamed after the fact — see the daemon's `SessionManager.create`. */
+    name: z.string().optional(),
     cols: z.number().int().positive(),
     rows: z.number().int().positive(),
   }),
@@ -159,6 +162,8 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
      * workspace row — see `WorkspaceInfoSchema.parentWorkspaceId`. */
     parentWorkspaceId: z.string().optional(),
     adapterId: z.string(),
+    /** Name for the bundled initial session — see `session.create`'s `name`. */
+    name: z.string().optional(),
     cols: z.number().int().positive(),
     rows: z.number().int().positive(),
   }),

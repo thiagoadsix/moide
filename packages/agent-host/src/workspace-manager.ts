@@ -176,6 +176,8 @@ export class WorkspaceManager {
     baseBranch?: string;
     parentWorkspaceId?: string;
     adapterId: string;
+    /** Name for the bundled initial session — see `SessionManager.create`. */
+    name?: string;
     cols: number;
     rows: number;
   }): Promise<{ workspace: WorkspaceInfo; session: SessionInfo }> {
@@ -212,6 +214,19 @@ export class WorkspaceManager {
     const worktreeBase = parent ? parent.info.worktreePath : path.join(repoPath, '.worktrees');
     const worktreePath = path.join(worktreeBase, slugBranch(branch));
 
+    // A branch can only be checked out in one worktree at a time — this is
+    // the common case where `branch` is already the repo's own currently
+    // checked-out branch (e.g. "main"), not just a name collision with
+    // another moIDE workspace. Caught ahead of `worktreeAdd` so the failure
+    // is a clear message instead of a raw git stack trace.
+    const existingWorktree = await git.findWorktreeForBranch(bin, repoPath, branch);
+    if (existingWorktree) {
+      throw new WorkspaceError(
+        'branch_checked_out',
+        `Branch "${branch}" is already checked out at ${existingWorktree}.`,
+      );
+    }
+
     await git.worktreeAdd(bin, repoPath, branch, worktreePath, baseBranch);
     await git.ensureWorktreesIgnored(repoPath);
 
@@ -220,6 +235,7 @@ export class WorkspaceManager {
       session = await this.sessionManager.create({
         adapterId: opts.adapterId,
         cwd: worktreePath,
+        name: opts.name,
         cols: opts.cols,
         rows: opts.rows,
       });

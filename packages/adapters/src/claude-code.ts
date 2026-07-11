@@ -78,11 +78,16 @@ export const claudeCodeAdapter: AgentAdapter = {
     };
   },
 
-  async launch() {
+  async launch(opts: { cwd: string; name?: string }) {
     const binaryPath = await resolveClaudeBinary();
     if (!binaryPath) {
       throw new AdapterUnavailableError('claude-code', INSTALL_HINT);
     }
-    return { command: binaryPath, args: [] };
+    // `-n/--name`: sets the session's display name in Claude Code's own
+    // prompt box, `/resume` picker, and terminal title — the daemon's
+    // title-watcher then picks that same title back up via the standard
+    // OSC mechanism, so our UI and Claude Code's own state stay in sync.
+    const args = opts.name ? ['-n', opts.name] : [];
+    return { command: binaryPath, args };
   },
 };

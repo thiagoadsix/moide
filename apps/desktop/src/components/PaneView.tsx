@@ -1,0 +1,212 @@
+import { useState } from 'react';
+import type { SessionInfo } from '@moide/protocol';
+import { SESSION_DRAG_MIME_TYPE, type PaneNode } from '../lib/pane-tree';
+import type { DaemonClient } from '../lib/daemon';
+import { TerminalView } from './Terminal';
+import { Lamp } from './Lamp';
+import { CloseIcon, SplitHorizontalIcon, SplitVerticalIcon } from './icons';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
+import { useI18n } from '../i18n/I18nProvider';
+import { cn } from '../lib/utils';
+
+/** Where a dragged sidebar session lands relative to a pane — `center`
+ * replaces that pane's session in place, an edge splits the pane in the
+ * matching direction with the dropped session in the new half. */
+export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
+
+/** Fraction of the pane's width/height, from each edge, that counts as an
+ * edge zone rather than the center. */
+const EDGE_ZONE_FRACTION = 0.25;
+
+function computeDropZone(e: React.DragEvent, rect: DOMRect): DropZone {
+  const x = (e.clientX - rect.left) / rect.width;
+  const y = (e.clientY - rect.top) / rect.height;
+  if (x < EDGE_ZONE_FRACTION) return 'left';
+  if (x > 1 - EDGE_ZONE_FRACTION) return 'right';
+  if (y < EDGE_ZONE_FRACTION) return 'top';
+  if (y > 1 - EDGE_ZONE_FRACTION) return 'bottom';
+  return 'center';
+}
+
+interface PaneViewProps {
+  node: PaneNode;
+  sessions: SessionInfo[];
+  client: DaemonClient;
+  focusedPaneId: string;
+  multiplePanes: boolean;
+  onFocus(paneId: string): void;
+  onSplit(paneId: string, orientation: 'horizontal' | 'vertical'): void;
+  onClose(paneId: string): void;
+  onSizesChange(splitId: string, sizes: [number, number]): void;
+  onDropSession(paneId: string, sessionId: string, zone: DropZone): void;
+}
+
+/** Recursive renderer for the split-pane tree — a `split` node becomes a
+ * shadcn `ResizablePanelGroup`/`ResizablePanel` pair (each child rendered
+ * recursively), a `leaf` node becomes the same header+terminal (or empty
+ * state) markup the single-pane view used before panes existed. Panes carry
+ * no rounded/bordered card styling of their own — that's still the job of
+ * the single outer `<main>` card in `App.tsx`; adjacent panes are separated
+ * only by the resizable handle's own thin divider, matching a standard
+ * split-view look instead of nesting cards within cards. */
+export function PaneView(props: PaneViewProps) {
+  const { node } = props;
+
+  if (node.type === 'leaf') {
+    return <LeafPaneView {...props} node={node} />;
+  }
+
+  return (
+    <ResizablePanelGroup
+      orientation={node.orientation}
+      className="min-h-0 min-w-0 flex-1"
+      onLayoutChanged={(layout) => {
+        const sizes: [number, number] = [
+          layout[node.children[0].id] ?? node.sizes[0],
+          layout[node.children[1].id] ?? node.sizes[1],
+        ];
+        props.onSizesChange(node.id, sizes);
+      }}
+    >
+      <ResizablePanel id={node.children[0].id} defaultSize={`${node.sizes[0]}%`} className="flex min-h-0 min-w-0">
+        <PaneView {...props} node={node.children[0]} />
+      </ResizablePanel>
+      <ResizableHandle withHandle />
+      <ResizablePanel id={node.children[1].id} defaultSize={`${node.sizes[1]}%`} className="flex min-h-0 min-w-0">
+        <PaneView {...props} node={node.children[1]} />
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+}
+
+function LeafPaneView({
+  node,
+  sessions,
+  client,
+  focusedPaneId,
+  multiplePanes,
+  onFocus,
+  onSplit,
+  onClose,
+  onDropSession,
+}: PaneViewProps & { node: Extract<PaneNode, { type: 'leaf' }> }) {
+  const { t } = useI18n();
+  const session = node.sessionId ? (sessions.find((s) => s.id === node.sessionId) ?? null) : null;
+  const isFocused = focusedPaneId === node.id;
+  const [dropZone, setDropZone] = useState<DropZone | null>(null);
+
+  const paneControls = (
+    <>
+      <button
+        type="button"
+        className="flex flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+        title={t('pane.split.right')}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSplit(node.id, 'horizontal');
+        }}
+      >
+        <SplitHorizontalIcon className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        className="flex flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+        title={t('pane.split.down')}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSplit(node.id, 'vertical');
+        }}
+      >
+        <SplitVerticalIcon className="size-3.5" />
+      </button>
+      {multiplePanes ? (
+        <button
+          type="button"
+          className="flex flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+          title={t('pane.close')}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose(node.id);
+          }}
+        >
+          <CloseIcon className="size-3.5" />
+        </button>
+      ) : null}
+    </>
+  );
+
+  return (
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      onMouseDownCapture={() => onFocus(node.id)}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(SESSION_DRAG_MIME_TYPE)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        setDropZone(computeDropZone(e, e.currentTarget.getBoundingClientRect()));
+      }}
+      onDragLeave={(e) => {
+        // Fires when moving between this pane's own child elements too —
+        // only actually leaving clears the zone.
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDropZone(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const sessionId = e.dataTransfer.getData(SESSION_DRAG_MIME_TYPE);
+        setDropZone(null);
+        if (!sessionId) return;
+        onDropSession(node.id, sessionId, computeDropZone(e, e.currentTarget.getBoundingClientRect()));
+      }}
+    >
+      {dropZone ? (
+        <div
+          className={cn(
+            'pointer-events-none absolute z-10 border-2 border-dashed border-dim bg-foreground/10 transition-[inset] duration-75 ease',
+            dropZone === 'center' && 'inset-0',
+            dropZone === 'left' && 'inset-y-0 left-0 w-1/2',
+            dropZone === 'right' && 'inset-y-0 right-0 w-1/2',
+            dropZone === 'top' && 'inset-x-0 top-0 h-1/2',
+            dropZone === 'bottom' && 'inset-x-0 bottom-0 h-1/2',
+          )}
+        />
+      ) : null}
+      <header
+        className={cn(
+          'flex flex-none items-center gap-2 border-b border-border px-3 py-2 transition-colors duration-[120ms] ease',
+          multiplePanes && isFocused ? 'bg-card' : 'bg-transparent',
+        )}
+      >
+        {session ? (
+          <>
+            <Lamp status={session.status === 'running' ? 'running' : 'exited'} />
+            <strong className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-semibold">
+              {session.title}
+            </strong>
+            <span className="flex-none font-mono text-[10.5px] text-muted-foreground">
+              {t(session.status === 'running' ? 'session.status.running' : 'session.status.exited')}
+            </span>
+            {session.status === 'running' ? (
+              <button
+                className="flex-none cursor-pointer rounded-sm border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors duration-[120ms] ease hover:border-dim hover:bg-card"
+                onClick={() => client.send({ type: 'session.kill', sessionId: session.id })}
+              >
+                {t('session.action.kill')}
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-dim">{t('panel.empty.title')}</span>
+        )}
+        {paneControls}
+      </header>
+      {session ? (
+        <TerminalView client={client} session={session} />
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-1 bg-muted p-6 text-center text-muted-foreground">
+          <p className="m-0 max-w-[260px] text-[12px] leading-normal">{t('pane.empty.hint')}</p>
+        </div>
+      )}
+    </div>
+  );
+}

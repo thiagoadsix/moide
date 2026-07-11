@@ -14,6 +14,9 @@ export const shellAdapter: AgentAdapter = {
     return { available: true, version: null, binaryPath: null, hint: null };
   },
 
+  // No CLI concept of "naming" a shell — an optional `name` may still be
+  // passed by callers (see `AgentAdapter.launch`), it's just not used here.
+  // `SessionManager.create()` sets the display title from it directly.
   async launch() {
     if (process.platform === 'win32') {
       // ConPTY + PowerShell é o par mais estável no Windows nativo.

@@ -132,6 +132,7 @@ async function handle(
       const session = await manager.create({
         adapterId: msg.adapterId,
         cwd: msg.cwd,
+        name: msg.name,
         cols: msg.cols,
         rows: msg.rows,
       });
@@ -168,6 +169,7 @@ async function handle(
         baseBranch: msg.baseBranch,
         parentWorkspaceId: msg.parentWorkspaceId,
         adapterId: msg.adapterId,
+        name: msg.name,
         cols: msg.cols,
         rows: msg.rows,
       });

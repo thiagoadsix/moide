@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AgentAdapter } from '@moide/adapters';
 import type { ServerMessage, SessionInfo } from '@moide/protocol';
 import type { BackendSession, SessionBackendDriver } from './backends/types.js';
+import { createTitleWatcher } from './title-watcher.js';
 
 /** Máximo de scrollback guardado por sessão para replay no attach (~200 KB). */
 const MAX_BUFFER_CHARS = 200_000;
@@ -47,6 +48,12 @@ export class SessionManager {
   async create(opts: {
     adapterId: string;
     cwd?: string;
+    /** Set at launch instead of renamed after the fact — see
+     * `AgentAdapter.launch`'s `name` and the `claude-code` adapter's use of
+     * `-n`. Also used directly as the initial title below (for adapters
+     * with no CLI naming concept, and so the sidebar shows it immediately
+     * rather than waiting on the title-watcher's OSC round-trip). */
+    name?: string;
     cols: number;
     rows: number;
   }): Promise<SessionInfo> {
@@ -56,7 +63,8 @@ export class SessionManager {
     }
 
     const cwd = opts.cwd?.trim() || os.homedir();
-    const spec = await adapter.launch({ cwd });
+    const name = opts.name?.trim() || undefined;
+    const spec = await adapter.launch({ cwd, name });
     const env = buildEnv(spec.env);
 
     const session = this.driver.spawn({
@@ -71,7 +79,7 @@ export class SessionManager {
     const id = randomUUID();
     const info: SessionInfo = {
       id,
-      title: `${adapter.label} · ${path.basename(cwd) || cwd}`,
+      title: name || `${adapter.label} · ${path.basename(cwd) || cwd}`,
       adapterId: adapter.id,
       cwd,
       command: [spec.command, ...spec.args].join(' '),
@@ -92,9 +100,21 @@ export class SessionManager {
     };
     this.sessions.set(id, managed);
 
+    // Observes the PTY's own output for OSC "set terminal title" sequences
+    // — the same mechanism Claude Code uses for `-n/--name` and the
+    // interactive `/rename` command — so a rename made *inside* the agent
+    // is reflected here without any adapter-specific handling.
+    const titleWatcher = createTitleWatcher((title) => {
+      if (managed.info.title === title) return;
+      managed.info = { ...managed.info, title };
+      this.broadcastAll({ type: 'session.updated', session: managed.info });
+    });
+    managed.disposers.push(titleWatcher.dispose);
+
     managed.disposers.push(
       session.onData((data) => {
         this.appendBuffer(managed, data);
+        titleWatcher.feed(data);
         const msg: ServerMessage = { type: 'session.output', sessionId: id, data };
         for (const sub of managed.subscribers) sub(msg);
       }),

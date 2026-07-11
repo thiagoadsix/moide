@@ -99,5 +99,14 @@ export function TerminalView({ client, session }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, session.id]);
 
-  return <div ref={containerRef} className="terminal-host" />;
+  return (
+    <div className="min-h-0 flex-1 bg-muted py-2.5 pr-1 pl-3">
+      {/* FitAddon measures this element's clientHeight/Width directly — it
+       * must carry no padding of its own, or FitAddon overshoots by the
+       * padding size and the bottom row(s) render past the visible area,
+       * clipped by the panel's own overflow-hidden. Padding lives on the
+       * wrapper above instead. */}
+      <div ref={containerRef} className="h-full w-full [&_.xterm]:h-full" />
+    </div>
+  );
 }

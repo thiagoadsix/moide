@@ -10,6 +10,7 @@ apps/desktop/src-tauri/target/
 
 # Local tool state — not project source
 .claude/
+skills-lock.json
 
 # Env files
 .env

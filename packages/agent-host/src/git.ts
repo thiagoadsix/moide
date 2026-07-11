@@ -170,6 +170,36 @@ export async function listWorktreePaths(bin: string, repoPath: string): Promise<
   return paths;
 }
 
+/**
+ * Finds the worktree (if any) that already has `branch` checked out —
+ * including the repo's own root worktree, which is the common case (a repo's
+ * default branch is normally checked out there). Git refuses to check out a
+ * branch that's already checked out anywhere else, and the raw error for
+ * that is an opaque multi-line git stack trace — callers use this to catch
+ * the case ahead of time and surface a clear message instead.
+ */
+export async function findWorktreeForBranch(
+  bin: string,
+  repoPath: string,
+  branch: string,
+): Promise<string | null> {
+  const { stdout } = await execFileP(
+    bin,
+    ['-C', repoPath, 'worktree', 'list', '--porcelain'],
+    { timeout: 10_000 },
+  );
+  const target = `refs/heads/${branch}`;
+  let currentPath: string | null = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith('worktree ')) {
+      currentPath = line.slice('worktree '.length).trim();
+    } else if (line.startsWith('branch ') && line.slice('branch '.length).trim() === target) {
+      return currentPath;
+    }
+  }
+  return null;
+}
+
 /** Best-effort — a repo with no remote, or offline, just falls through to
  * comparing local branches. Never throws. */
 export async function fetchQuiet(bin: string, worktreePath: string): Promise<boolean> {

@@ -30,7 +30,7 @@ export interface AgentAdapter {
    */
   authEnvVars: string[];
   detect(): Promise<AdapterDetection>;
-  launch(opts: { cwd: string }): Promise<LaunchSpec>;
+  launch(opts: { cwd: string; name?: string }): Promise<LaunchSpec>;
 }
 
 export class AdapterUnavailableError extends Error {
