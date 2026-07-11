@@ -41,6 +41,10 @@ interface PaneViewProps {
   onClose(paneId: string): void;
   onSizesChange(splitId: string, sizes: [number, number]): void;
   onDropSession(paneId: string, sessionId: string, zone: DropZone): void;
+  /** OS files (images, etc.) dropped onto a pane with a live session — see
+   * `LeafPaneView`'s `onDrop` for why this can't just be another branch of
+   * `onDropSession`. */
+  onDropFiles(sessionId: string, files: File[]): void;
 }
 
 /** Recursive renderer for the split-pane tree — a `split` node becomes a
@@ -91,12 +95,17 @@ function LeafPaneView({
   onSplit,
   onClose,
   onDropSession,
+  onDropFiles,
 }: PaneViewProps & { node: Extract<PaneNode, { type: 'leaf' }> }) {
   const { t } = useI18n();
   const session = node.sessionId ? (sessions.find((s) => s.id === node.sessionId) ?? null) : null;
   const isFocused = focusedPaneId === node.id;
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
   const closeIconRef = useRef<XIconHandle>(null);
+  /** Distinguishes an OS file drag from the sidebar's own session-reorder
+   * drag — both can land on `dropZone === 'center'`, but only one of them
+   * gets the "drop to insert path" hint below. */
+  const [isFileDrag, setIsFileDrag] = useState(false);
 
   const paneControls = (
     <>
@@ -151,36 +160,62 @@ function LeafPaneView({
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onMouseDownCapture={() => onFocus(node.id)}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes(SESSION_DRAG_MIME_TYPE)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        setDropZone(computeDropZone(e, e.currentTarget.getBoundingClientRect()));
+        if (e.dataTransfer.types.includes(SESSION_DRAG_MIME_TYPE)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          setIsFileDrag(false);
+          setDropZone(computeDropZone(e, e.currentTarget.getBoundingClientRect()));
+        } else if (e.dataTransfer.types.includes('Files')) {
+          // Not just cosmetic — without this, the browser never fires `drop`
+          // on this element at all for an OS file drag (a `dragover` whose
+          // default isn't prevented tells the browser "not a valid drop
+          // target"), and instead navigates the whole window to the dropped
+          // file, wiping out the app. `onDrop` below is unreachable for file
+          // drags without this.
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          setIsFileDrag(true);
+          setDropZone('center');
+        }
       }}
       onDragLeave={(e) => {
         // Fires when moving between this pane's own child elements too —
         // only actually leaving clears the zone.
         if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
         setDropZone(null);
+        setIsFileDrag(false);
       }}
       onDrop={(e) => {
         e.preventDefault();
-        const sessionId = e.dataTransfer.getData(SESSION_DRAG_MIME_TYPE);
         setDropZone(null);
-        if (!sessionId) return;
-        onDropSession(node.id, sessionId, computeDropZone(e, e.currentTarget.getBoundingClientRect()));
+        setIsFileDrag(false);
+        const sessionId = e.dataTransfer.getData(SESSION_DRAG_MIME_TYPE);
+        if (sessionId) {
+          onDropSession(node.id, sessionId, computeDropZone(e, e.currentTarget.getBoundingClientRect()));
+          return;
+        }
+        if (node.sessionId && e.dataTransfer.files.length > 0) {
+          onDropFiles(node.sessionId, Array.from(e.dataTransfer.files));
+        }
       }}
     >
       {dropZone ? (
         <div
           className={cn(
-            'pointer-events-none absolute z-10 border-2 border-dashed border-dim bg-foreground/10 transition-[inset] duration-75 ease',
+            'pointer-events-none absolute z-10 flex items-center justify-center border-2 border-dashed border-dim bg-foreground/10 transition-[inset] duration-75 ease',
             dropZone === 'center' && 'inset-0',
             dropZone === 'left' && 'inset-y-0 left-0 w-1/2',
             dropZone === 'right' && 'inset-y-0 right-0 w-1/2',
             dropZone === 'top' && 'inset-x-0 top-0 h-1/2',
             dropZone === 'bottom' && 'inset-x-0 bottom-0 h-1/2',
           )}
-        />
+        >
+          {isFileDrag ? (
+            <span className="rounded-sm bg-background/90 px-2 py-1 text-xs font-medium text-foreground">
+              {t('pane.dropFile.hint')}
+            </span>
+          ) : null}
+        </div>
       ) : null}
       <header
         className={cn(

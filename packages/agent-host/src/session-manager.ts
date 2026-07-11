@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter } from '@moide/adapters';
 import type { ServerMessage, SessionInfo } from '@moide/protocol';
 import type { BackendSession, SessionBackendDriver } from './backends/types.js';
+import { readJsonFile, sessionsFilePath, writeJsonFile } from './config.js';
 import { createTitleWatcher } from './title-watcher.js';
 
 /** Máximo de scrollback guardado por sessão para replay no attach (~200 KB). */
 const MAX_BUFFER_CHARS = 200_000;
+/** Where dropped files land — the OS temp dir, never the session's own cwd,
+ * so a drop never dirties the user's actual git worktree. */
+const DROP_FILE_DIR_NAME = 'moide-drops';
+const MAX_DROP_FILE_BYTES = 25 * 1024 * 1024;
 
 export type Subscriber = (msg: ServerMessage) => void;
 
@@ -19,6 +25,25 @@ interface ManagedSession {
   subscribers: Set<Subscriber>;
   disposers: Array<() => void>;
   exitWaiters: Set<() => void>;
+}
+
+/** What actually survives a daemon restart — mirrors
+ * `WorkspaceManager`'s `PersistedWorkspace`. Only written for sessions on a
+ * backend with `caps.survivesDaemonRestart` (a `pty` session has no
+ * `backendSessionId` to reattach to, so persisting it would just be a
+ * zombie row `reconcile()` immediately drops on the next boot — skipped
+ * entirely instead, see `persist()`). `status`/`exitCode` aren't persisted:
+ * a restored entry is assumed running until `reconcile()`'s `reattach()`
+ * call proves otherwise. */
+interface PersistedSession {
+  id: string;
+  title: string;
+  adapterId: string;
+  cwd: string;
+  command: string;
+  backend: SessionInfo['backend'];
+  backendSessionId: string;
+  createdAt: number;
 }
 
 export class SessionError extends Error {
@@ -89,11 +114,59 @@ export class SessionManager {
       createdAt: Date.now(),
     };
 
+    this.register(id, info, session);
+    return info;
+  }
+
+  /** Restores tmux-backed sessions a *previous* daemon process left running
+   * — the counterpart to `WorkspaceManager.init()`, called once from
+   * `index.ts` before the server starts accepting connections. A no-op on
+   * the `pty` driver (nothing was ever persisted for it, see `persist()`)
+   * or when nothing was persisted. Never throws — a session that can't be
+   * reattached is dropped, not fatal to daemon startup. */
+  async reconcile(): Promise<void> {
+    const persisted = readJsonFile<PersistedSession[]>(sessionsFilePath(), []);
+    if (persisted.length === 0) return;
+
+    let reattached = 0;
+    for (const entry of persisted) {
+      const session = this.driver.reattach?.(entry.backendSessionId) ?? null;
+      if (!session) continue;
+      const info: SessionInfo = {
+        id: entry.id,
+        title: entry.title,
+        adapterId: entry.adapterId,
+        cwd: entry.cwd,
+        command: entry.command,
+        backend: this.driver.id,
+        status: 'running',
+        exitCode: null,
+        createdAt: entry.createdAt,
+      };
+      const scrollback = (await this.driver.captureScrollback?.(entry.backendSessionId)) ?? '';
+      this.register(entry.id, info, session, scrollback);
+      reattached++;
+    }
+    const dropped = persisted.length - reattached;
+    console.log(
+      `[session-manager] reconcile: ${reattached} session(s) reattached, ${dropped} dropped (no longer alive)`,
+    );
+    // Prunes dropped entries from disk immediately, rather than waiting for
+    // the next unrelated mutation to happen to overwrite the file.
+    this.persist();
+  }
+
+  /** Wires a freshly spawned or reattached `BackendSession` into a tracked
+   * `ManagedSession` — shared by `create()` and `reconcile()` so the
+   * output/exit/title-watcher plumbing only exists once. `initialBuffer`
+   * seeds replay-on-attach scrollback for a reattached session (empty for a
+   * brand new one — there's nothing to seed). */
+  private register(id: string, info: SessionInfo, session: BackendSession, initialBuffer = ''): void {
     const managed: ManagedSession = {
       info,
       session,
-      buffer: [],
-      bufferChars: 0,
+      buffer: initialBuffer ? [initialBuffer] : [],
+      bufferChars: initialBuffer.length,
       subscribers: new Set(),
       disposers: [],
       exitWaiters: new Set(),
@@ -107,6 +180,7 @@ export class SessionManager {
     const titleWatcher = createTitleWatcher((title) => {
       if (managed.info.title === title) return;
       managed.info = { ...managed.info, title };
+      this.persist();
       this.broadcastAll({ type: 'session.updated', session: managed.info });
     });
     managed.disposers.push(titleWatcher.dispose);
@@ -128,13 +202,14 @@ export class SessionManager {
         for (const sub of managed.subscribers) {
           sub({ type: 'session.exit', sessionId: id, exitCode });
         }
+        this.persist();
         this.broadcastAll({ type: 'session.updated', session: managed.info });
         for (const resolve of managed.exitWaiters.values()) resolve();
         managed.exitWaiters.clear();
       }),
     );
 
-    return info;
+    this.persist();
   }
 
   /** Inscreve um cliente na sessão e retorna o scrollback acumulado. */
@@ -166,6 +241,30 @@ export class SessionManager {
     managed.session.write(data);
   }
 
+  /** Writes a dropped file's bytes to a temp path and returns it — the
+   * browser gives the UI a `File` blob with no real filesystem path (and
+   * Tauri's own native drag-drop, which does expose one, is off — see the
+   * `session.dropFile` protocol comment), so this is the only way to hand
+   * the PTY something it can actually open. `name` is client-supplied, so
+   * only its basename is trusted — a `../../` in it would otherwise let a
+   * drop write outside the temp dir. */
+  async dropFile(sessionId: string, name: string, dataBase64: string): Promise<string> {
+    this.mustGet(sessionId);
+    const buffer = Buffer.from(dataBase64, 'base64');
+    if (buffer.byteLength > MAX_DROP_FILE_BYTES) {
+      throw new SessionError(
+        'drop_file_too_large',
+        `File too large (max ${Math.floor(MAX_DROP_FILE_BYTES / (1024 * 1024))}MB).`,
+      );
+    }
+    const safeName = path.basename(name).trim() || 'file';
+    const dir = path.join(os.tmpdir(), DROP_FILE_DIR_NAME);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const filePath = path.join(dir, `${randomUUID()}-${safeName}`);
+    await fs.promises.writeFile(filePath, buffer);
+    return filePath;
+  }
+
   resize(sessionId: string, cols: number, rows: number): void {
     this.sessions.get(sessionId)?.session?.resize(cols, rows);
   }
@@ -177,6 +276,7 @@ export class SessionManager {
     const managed = this.mustGet(sessionId);
     if (managed.info.title === title) return;
     managed.info = { ...managed.info, title };
+    this.persist();
     this.broadcastAll({ type: 'session.updated', session: managed.info });
   }
 
@@ -221,13 +321,23 @@ export class SessionManager {
       throw new SessionError('session_running', 'Encerre a sessão antes de removê-la.');
     }
     this.sessions.delete(sessionId);
+    this.persist();
     this.broadcastAll({ type: 'session.removed', sessionId });
   }
 
-  /** Encerramento limpo do daemon: mata tudo que estiver rodando. */
+  /** Daemon shutdown. For `pty` (the common case), sessions can't outlive
+   * the daemon anyway, so this kills them outright — same as always.
+   * For `tmux`, this deliberately does NOT kill anything: the actual
+   * session lives in tmux's own server process, entirely independent of
+   * ours, and only our `attach-session` *client* dies here (its normal,
+   * non-detached exit alongside the daemon) — which just disconnects, the
+   * same as a user closing the window. Killing it here would defeat the
+   * entire point of this driver. */
   disposeAll(): void {
-    for (const managed of this.sessions.values()) {
-      managed.session?.kill();
+    if (!this.driver.caps.survivesDaemonRestart) {
+      for (const managed of this.sessions.values()) {
+        managed.session?.kill();
+      }
     }
     this.sessions.clear();
   }
@@ -238,6 +348,33 @@ export class SessionManager {
       throw new SessionError('session_not_found', `Sessão não encontrada: ${sessionId}`);
     }
     return managed;
+  }
+
+  /** Persists every currently-tracked session whose backend can actually
+   * survive a restart (mirrors `WorkspaceManager.persist()`) — a `pty`
+   * session has no `backendSessionId` to reattach to, so writing it would
+   * just leave a zombie row `reconcile()` drops right back out on the next
+   * boot; skipped up front instead. Called after every mutation that
+   * touches a persisted field (create, rename/title-watcher, exit,
+   * remove) — same as `WorkspaceManager`, there's no batching/debounce,
+   * each is already a low-frequency, user-triggered event. */
+  private persist(): void {
+    if (!this.driver.caps.survivesDaemonRestart) return;
+    const entries: PersistedSession[] = [];
+    for (const { info, session } of this.sessions.values()) {
+      if (info.status !== 'running' || !session?.backendSessionId) continue;
+      entries.push({
+        id: info.id,
+        title: info.title,
+        adapterId: info.adapterId,
+        cwd: info.cwd,
+        command: info.command,
+        backend: info.backend,
+        backendSessionId: session.backendSessionId,
+        createdAt: info.createdAt,
+      });
+    }
+    writeJsonFile(sessionsFilePath(), entries);
   }
 
   private appendBuffer(managed: ManagedSession, data: string): void {

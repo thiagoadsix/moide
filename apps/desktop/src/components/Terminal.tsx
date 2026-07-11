@@ -49,7 +49,11 @@ export function TerminalView({ client, session }: Props) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
-    fit.fit();
+    try {
+      fit.fit();
+    } catch (err) {
+      console.warn('[terminal] initial fit() failed, will retry on next resize', err);
+    }
     term.focus();
 
     const sessionId = session.id;
@@ -81,7 +85,24 @@ export function TerminalView({ client, session }: Props) {
     let raf = 0;
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => fit.fit());
+      raf = requestAnimationFrame(() => {
+        // `fit()` measures the container synchronously and throws if it's
+        // 0×0 (or mid-layout-transition) at that exact instant — a pane
+        // split/collapse animation, a tab switch, anything that resizes
+        // this element around the same tick. Uncaught, that exception
+        // happens inside a rAF callback, which the browser silently drops
+        // (console only) — xterm's cols/rows then never get corrected for
+        // the new size, and since scrolling/rendering both key off those
+        // dimensions, the terminal can be left looking frozen (no scroll,
+        // no visible response to input) despite the PTY underneath being
+        // completely fine. Catching it here means the *next* resize still
+        // gets a clean attempt instead of the pipeline staying wedged.
+        try {
+          fit.fit();
+        } catch (err) {
+          console.warn('[terminal] fit() failed, will retry on next resize', err);
+        }
+      });
     });
     observer.observe(container);
 

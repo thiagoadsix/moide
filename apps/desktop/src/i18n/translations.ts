@@ -87,6 +87,8 @@ const en: Dict = {
   'pane.split.down': 'Split down',
   'pane.close': 'Close pane',
   'pane.empty.hint': 'Click here, then pick a session from the sidebar.',
+  'pane.dropFile.hint': 'Drop to insert file path',
+  'pane.dropFile.tooLarge': 'File too large — the limit is 25MB.',
 };
 
 const ptBR: Dict = {
@@ -172,6 +174,8 @@ const ptBR: Dict = {
   'pane.split.down': 'Dividir abaixo',
   'pane.close': 'Fechar painel',
   'pane.empty.hint': 'Clique aqui e escolha uma sessão na sidebar.',
+  'pane.dropFile.hint': 'Solte para inserir o caminho do arquivo',
+  'pane.dropFile.tooLarge': 'Arquivo muito grande — o limite é 25MB.',
 };
 
 export const translations: Record<Locale, Dict> = { en, 'pt-BR': ptBR };

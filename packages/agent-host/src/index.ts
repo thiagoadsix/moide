@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { builtinAdapters, type AgentAdapter } from '@moide/adapters';
 import { PROTOCOL_VERSION, type AdapterInfo } from '@moide/protocol';
 import { ptyDriver } from './backends/pty.js';
+import { detectTmux, tmuxDriver } from './backends/tmux.js';
 import { removeDaemonInfo, writeDaemonInfo } from './config.js';
 import { ProjectManager } from './project-manager.js';
 import { startServer } from './server.js';
@@ -20,9 +21,12 @@ async function detectAdapters(adapters: AgentAdapter[]): Promise<AdapterInfo[]> 
 }
 
 async function main(): Promise<void> {
-  // FASE 2: escolher tmuxDriver quando disponível (macOS/Linux/WSL) e
-  // readotar sessões sobreviventes. Por ora, o driver portável cobre os 3 SOs.
-  const driver = ptyDriver;
+  // tmux, when available (macOS/Linux/WSL — never Windows, see
+  // `detectTmux`), makes sessions survive a daemon crash/restart, at the
+  // cost of shelling out to a real `tmux` binary for every session
+  // lifecycle op instead of talking to node-pty directly. `pty` remains
+  // the universal fallback (and the only option on Windows).
+  const driver = (await detectTmux()) ? tmuxDriver : ptyDriver;
 
   const adapterMap = new Map(builtinAdapters.map((a) => [a.id, a]));
   const adapterInfos = await detectAdapters(builtinAdapters);
@@ -36,8 +40,10 @@ async function main(): Promise<void> {
     (msg) => broadcast(msg),
   );
 
-  // Reconcile persisted workspaces against real git state before the server
-  // starts accepting connections, so the first `hello` already reflects it.
+  // Reattach tmux-surviving sessions, then reconcile persisted workspaces
+  // against real git state — both before the server starts accepting
+  // connections, so the first `hello` already reflects both.
+  await manager.reconcile();
   await workspaceManager.init();
 
   const token = process.env.AGENT_HOST_TOKEN ?? randomBytes(24).toString('base64url');

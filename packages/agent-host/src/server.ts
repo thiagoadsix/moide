@@ -166,6 +166,11 @@ async function handle(
     case 'session.rename':
       manager.rename(msg.sessionId, msg.title);
       break;
+    case 'session.dropFile': {
+      const filePath = await manager.dropFile(msg.sessionId, msg.name, msg.dataBase64);
+      send({ type: 'session.dropFile.result', requestId: msg.requestId, path: filePath });
+      break;
+    }
     case 'workspace.create': {
       const { workspace, session } = await workspaceManager.create({
         repoPath: msg.repoPath,

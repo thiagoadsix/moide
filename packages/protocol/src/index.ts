@@ -156,6 +156,20 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
    * race a themed shell prompt can otherwise win by re-emitting its own OSC
    * title on the very next prompt redraw. */
   z.object({ type: z.literal('session.rename'), sessionId: z.string(), title: z.string() }),
+  /** A file (typically an image) dropped onto a terminal pane — the browser
+   * doesn't expose a real filesystem path for a dropped `File` (and Tauri's
+   * own native drag-drop is off, see `dragDropEnabled` in tauri.conf.json —
+   * needed for the sidebar's own session drag-and-drop), so the daemon
+   * writes the bytes to a temp file and hands back a real path the UI can
+   * type into the terminal, same as dropping a file onto a native terminal
+   * app. `dataBase64` is capped server-side, see `SessionManager.dropFile`. */
+  z.object({
+    type: z.literal('session.dropFile'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    name: z.string(),
+    dataBase64: z.string(),
+  }),
   /** Creates a git worktree on `branch` (off `baseBranch`, defaults to the
    * repo's current branch) and launches a linked session inside it. The
    * worktree's path is computed by the daemon, always under
@@ -217,6 +231,11 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('session.created'),
     requestId: z.string(),
     session: SessionInfoSchema,
+  }),
+  z.object({
+    type: z.literal('session.dropFile.result'),
+    requestId: z.string(),
+    path: z.string(),
   }),
   z.object({
     type: z.literal('session.list.result'),

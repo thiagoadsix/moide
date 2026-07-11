@@ -30,6 +30,27 @@ import {
   type PaneNode,
 } from './lib/pane-tree';
 import { useI18n } from './i18n/I18nProvider';
+import { shellSingleQuote } from './lib/utils';
+
+/** Files bigger than this are rejected before ever reading their bytes —
+ * matches `MAX_DROP_FILE_BYTES` in the daemon's `SessionManager.dropFile`,
+ * which is the actual enforced limit; this is just an early, friendlier
+ * rejection so a huge file doesn't get base64-encoded and shipped over the
+ * WS connection only to bounce. */
+const MAX_DROP_FILE_BYTES = 25 * 1024 * 1024;
+
+/** `btoa` needs a binary string, and spreading a large `Uint8Array` into
+ * `String.fromCharCode` blows the call stack — chunked to stay safe up to
+ * `MAX_DROP_FILE_BYTES`. */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
 
 export default function App() {
   const client = useMemo(() => new DaemonClient(), []);
@@ -38,6 +59,11 @@ export default function App() {
    * create-workspace form waits on this instead of closing/clearing
    * optimistically the moment the WS message is sent. */
   const pendingCreates = useRef(new Map<string, (result: CreateWorkspaceResult) => void>());
+  /** Same pattern as `pendingCreates`, for `dropFilesOnSession`'s round trip
+   * to the daemon-assigned temp path — resolves to `null` on failure (the
+   * `error` case below already populates `lastError`/`lastErrorCode` for
+   * that, same as every other daemon error). */
+  const pendingDropFiles = useRef(new Map<string, (path: string | null) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -118,6 +144,14 @@ export default function App() {
           setSessions((prev) => [...prev, msg.session]);
           setPaneTree((prev) => assignSession(prev, focusedPaneIdRef.current, msg.session.id));
           break;
+        case 'session.dropFile.result': {
+          const resolve = pendingDropFiles.current.get(msg.requestId);
+          if (resolve) {
+            pendingDropFiles.current.delete(msg.requestId);
+            resolve(msg.path);
+          }
+          break;
+        }
         case 'workspace.updated':
           setWorkspaces((prev) =>
             prev.map((w) => (w.id === msg.workspace.id ? msg.workspace : w)),
@@ -156,10 +190,15 @@ export default function App() {
           setLastError(msg.message);
           setLastErrorCode(msg.code);
           setLastErrorParams(msg.params);
-          const resolve = msg.requestId ? pendingCreates.current.get(msg.requestId) : undefined;
-          if (resolve && msg.requestId) {
+          const resolveCreate = msg.requestId ? pendingCreates.current.get(msg.requestId) : undefined;
+          if (resolveCreate && msg.requestId) {
             pendingCreates.current.delete(msg.requestId);
-            resolve({ ok: false, code: msg.code, message: msg.message });
+            resolveCreate({ ok: false, code: msg.code, message: msg.message });
+          }
+          const resolveDropFile = msg.requestId ? pendingDropFiles.current.get(msg.requestId) : undefined;
+          if (resolveDropFile && msg.requestId) {
+            pendingDropFiles.current.delete(msg.requestId);
+            resolveDropFile(null);
           }
           break;
         }
@@ -299,6 +338,36 @@ export default function App() {
     }
   };
 
+  /** A dropped file (image or otherwise) has no real filesystem path once
+   * it's a browser `File` — the daemon writes it to a temp path and hands
+   * that back, which gets typed at the cursor (not submitted — no trailing
+   * `\r`) same as dropping a file onto a native terminal app. Sequential,
+   * not parallel, so a multi-file drop types its paths in a predictable
+   * left-to-right order instead of racing. */
+  const dropFilesOnSession = async (sessionId: string, files: File[]) => {
+    for (const file of files) {
+      if (file.size > MAX_DROP_FILE_BYTES) {
+        // Raw English fallback, not `t(...)` — see `ERROR_TRANSLATION_KEYS`
+        // in Sidebar.tsx, which renders this code's translated copy at
+        // render time instead, same as every daemon-originated error.
+        setLastError('File too large (max 25MB).');
+        setLastErrorCode('drop_file_too_large');
+        setLastErrorParams(undefined);
+        continue;
+      }
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<string | null>((resolve) => {
+        pendingDropFiles.current.set(requestId, resolve);
+      });
+      const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
+      client.send({ type: 'session.dropFile', requestId, sessionId, name: file.name, dataBase64 });
+      const filePath = await promise;
+      if (filePath) {
+        client.send({ type: 'session.input', sessionId, data: `${shellSingleQuote(filePath)} ` });
+      }
+    }
+  };
+
   const addProject = (repoPath: string) => {
     client.send({ type: 'project.add', requestId: crypto.randomUUID(), repoPath });
   };
@@ -389,6 +458,7 @@ export default function App() {
               onClose={closeFocusedPane}
               onSizesChange={resizePane}
               onDropSession={dropSessionOnPane}
+              onDropFiles={dropFilesOnSession}
             />
           </main>
         </div>

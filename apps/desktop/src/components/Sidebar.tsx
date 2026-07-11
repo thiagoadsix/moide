@@ -67,6 +67,10 @@ import { ChevronLeftIcon } from './ui/chevron-left';
 import { GitBranchIcon, type GitBranchIconHandle } from './ui/git-branch';
 import { EarthIcon } from './ui/earth';
 import { PlusIcon, type PlusIconHandle } from './ui/plus';
+import { FolderPlusIcon, type FolderPlusIconHandle } from './ui/folder-plus';
+import { FolderOpenIcon, type FolderOpenIconHandle } from './ui/folder-open';
+import { RefreshCwIcon, type RefreshCwIconHandle } from './ui/refresh-cw';
+import { XIcon, type XIconHandle } from './ui/x';
 import { Lamp } from './Lamp';
 import { generateRandomName } from '../lib/random-name';
 import { cn } from '../lib/utils';
@@ -125,6 +129,7 @@ function defaultBranchName(): string {
 const ERROR_TRANSLATION_KEYS: Record<string, string> = {
   branch_checked_out_here: 'workspace.error.branchCheckedOutHere',
   branch_checked_out_elsewhere: 'workspace.error.branchCheckedOutElsewhere',
+  drop_file_too_large: 'pane.dropFile.tooLarge',
 };
 
 /** Splits a `{{placeholder}}` template into text/bold-value nodes instead of
@@ -300,6 +305,11 @@ export function Sidebar(props: Props) {
   const [autoNameChecked, setAutoNameChecked] = useState(false);
   const namingInputRef = useRef<HTMLInputElement>(null);
   const newWorkspacePlusRef = useRef<PlusIconHandle>(null);
+  const addProjectFolderRef = useRef<FolderPlusIconHandle>(null);
+  const branchShuffleRef = useRef<RefreshCwIconHandle>(null);
+  const namingShuffleRef = useRef<RefreshCwIconHandle>(null);
+  const browseRepoFolderRef = useRef<FolderOpenIconHandle>(null);
+  const browseProjectFolderRef = useRef<FolderOpenIconHandle>(null);
 
   useEffect(() => {
     if (pendingCreate) namingInputRef.current?.select();
@@ -523,6 +533,10 @@ export function Sidebar(props: Props) {
     // Plain closure var, not `useRef` — this function runs per row inside a
     // loop, so a hook here would break the rules of hooks.
     let conflictsIconHandle: GitBranchIconHandle | null = null;
+    let branchOffIconHandle: PlusIconHandle | null = null;
+    let syncIconHandle: RefreshCwIconHandle | null = null;
+    let removeIconHandle: XIconHandle | null = null;
+    let cancelPickerIconHandle: XIconHandle | null = null;
     return (
       <SidebarMenuItem key={ws.id}>
         <div
@@ -608,8 +622,10 @@ export function Sidebar(props: Props) {
               e.stopPropagation();
               branchOffWorkspace(ws);
             }}
+            onMouseEnter={() => branchOffIconHandle?.startAnimation()}
+            onMouseLeave={() => branchOffIconHandle?.stopAnimation()}
           >
-            +
+            <PlusIcon ref={(handle) => { branchOffIconHandle = handle; }} size={12} />
           </Button>
           <Button
             type="button"
@@ -621,8 +637,10 @@ export function Sidebar(props: Props) {
               e.stopPropagation();
               props.onSyncWorkspace(ws.id);
             }}
+            onMouseEnter={() => syncIconHandle?.startAnimation()}
+            onMouseLeave={() => syncIconHandle?.stopAnimation()}
           >
-            ⟳
+            <RefreshCwIcon ref={(handle) => { syncIconHandle = handle; }} size={12} />
           </Button>
           <Button
             type="button"
@@ -634,8 +652,10 @@ export function Sidebar(props: Props) {
               e.stopPropagation();
               setConfirmRemoveWorkspace(ws);
             }}
+            onMouseEnter={() => removeIconHandle?.startAnimation()}
+            onMouseLeave={() => removeIconHandle?.stopAnimation()}
           >
-            ×
+            <XIcon ref={(handle) => { removeIconHandle = handle; }} size={12} />
           </Button>
         </div>
         {expandedConflicts === ws.id ? (
@@ -657,6 +677,9 @@ export function Sidebar(props: Props) {
           <CollapsibleContent>
             <SidebarMenuSub className="mt-0.5 ml-3 border-transparent px-0">
               {workspaceSessions.map((session) => {
+                // Plain closure var, not `useRef` — runs per session inside
+                // a loop, so a hook here would break the rules of hooks.
+                let removeSessionIconHandle: XIconHandle | null = null;
                 const sessionSelected = selectedId === session.id;
                 // Split panes can put more than one session on screen at
                 // once — every session sharing screen space right now gets
@@ -743,8 +766,10 @@ export function Sidebar(props: Props) {
                             e.stopPropagation();
                             props.onRemoveSession(session.id);
                           }}
+                          onMouseEnter={() => removeSessionIconHandle?.startAnimation()}
+                          onMouseLeave={() => removeSessionIconHandle?.stopAnimation()}
                         >
-                          ×
+                          <XIcon ref={(handle) => { removeSessionIconHandle = handle; }} size={12} />
                         </Button>
                       ) : null}
                     </div>
@@ -774,8 +799,10 @@ export function Sidebar(props: Props) {
                       className={rowXAlwaysVisibleClass}
                       title={t('workspace.form.cancel')}
                       onClick={() => setNewSessionPickerFor(null)}
+                      onMouseEnter={() => cancelPickerIconHandle?.startAnimation()}
+                      onMouseLeave={() => cancelPickerIconHandle?.stopAnimation()}
                     >
-                      ×
+                      <XIcon ref={(handle) => { cancelPickerIconHandle = handle; }} size={12} />
                     </Button>
                   </div>
                 ) : (
@@ -845,8 +872,13 @@ export function Sidebar(props: Props) {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton className={navItemBase} onClick={() => setProjectFormOpen((v) => !v)}>
-                  <FolderIcon className="size-3.5 flex-none" />
+                <SidebarMenuButton
+                  className={navItemBase}
+                  onClick={() => setProjectFormOpen((v) => !v)}
+                  onMouseEnter={() => addProjectFolderRef.current?.startAnimation()}
+                  onMouseLeave={() => addProjectFolderRef.current?.stopAnimation()}
+                >
+                  <FolderPlusIcon ref={addProjectFolderRef} size={14} className="flex-none" />
                   <span className={navItemLabelClass}>{t('workspace.project.add')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -879,8 +911,10 @@ export function Sidebar(props: Props) {
                       className={fieldBrowseBtnClass}
                       title={t('workspace.form.browse')}
                       onClick={browseRepoPath}
+                      onMouseEnter={() => browseRepoFolderRef.current?.startAnimation()}
+                      onMouseLeave={() => browseRepoFolderRef.current?.stopAnimation()}
                     >
-                      <FolderIcon className="size-3.5" />
+                      <FolderOpenIcon ref={browseRepoFolderRef} size={14} />
                     </Button>
                   ) : null}
                 </div>
@@ -942,8 +976,10 @@ export function Sidebar(props: Props) {
                     className={fieldBrowseBtnClass}
                     title={t('session.naming.shuffle')}
                     onClick={() => setBranch(defaultBranchName())}
+                    onMouseEnter={() => branchShuffleRef.current?.startAnimation()}
+                    onMouseLeave={() => branchShuffleRef.current?.stopAnimation()}
                   >
-                    ⟳
+                    <RefreshCwIcon ref={branchShuffleRef} size={13} />
                   </Button>
                 </div>
                 {branchInUse ? <p className={hintClass}>{t('workspace.form.branchInUse')}</p> : null}
@@ -1046,8 +1082,10 @@ export function Sidebar(props: Props) {
                       className={fieldBrowseBtnClass}
                       title={t('workspace.form.browse')}
                       onClick={browseNewProjectPath}
+                      onMouseEnter={() => browseProjectFolderRef.current?.startAnimation()}
+                      onMouseLeave={() => browseProjectFolderRef.current?.stopAnimation()}
                     >
-                      <FolderIcon />
+                      <FolderOpenIcon ref={browseProjectFolderRef} size={14} />
                     </Button>
                   ) : null}
                 </div>
@@ -1083,6 +1121,10 @@ export function Sidebar(props: Props) {
                 projects.map((project) => {
                   const projectWorkspaces = rootWorkspacesByRepo.get(project.repoPath) ?? [];
                   const projectCollapsed = collapsedProjects.has(project.id);
+                  // Plain closure var, not `useRef` — runs per project inside
+                  // a loop, so a hook here would break the rules of hooks.
+                  let newFromProjectIconHandle: PlusIconHandle | null = null;
+                  let removeProjectIconHandle: XIconHandle | null = null;
                   return (
                     <SidebarMenuItem
                       key={project.id}
@@ -1136,8 +1178,10 @@ export function Sidebar(props: Props) {
                                 e.stopPropagation();
                                 openFormForProject(project.repoPath);
                               }}
+                              onMouseEnter={() => newFromProjectIconHandle?.startAnimation()}
+                              onMouseLeave={() => newFromProjectIconHandle?.stopAnimation()}
                             >
-                              +
+                              <PlusIcon ref={(handle) => { newFromProjectIconHandle = handle; }} size={12} />
                             </Button>
                             <Button
                               type="button"
@@ -1149,8 +1193,10 @@ export function Sidebar(props: Props) {
                                 e.stopPropagation();
                                 props.onRemoveProject(project.id);
                               }}
+                              onMouseEnter={() => removeProjectIconHandle?.startAnimation()}
+                              onMouseLeave={() => removeProjectIconHandle?.stopAnimation()}
                             >
-                              ×
+                              <XIcon ref={(handle) => { removeProjectIconHandle = handle; }} size={12} />
                             </Button>
                           </div>
                         </CollapsibleTrigger>
@@ -1303,8 +1349,10 @@ export function Sidebar(props: Props) {
               className={fieldBrowseBtnClass}
               title={t('session.naming.shuffle')}
               onClick={() => setNamingValue(generateRandomName())}
+              onMouseEnter={() => namingShuffleRef.current?.startAnimation()}
+              onMouseLeave={() => namingShuffleRef.current?.stopAnimation()}
             >
-              ⟳
+              <RefreshCwIcon ref={namingShuffleRef} size={13} />
             </Button>
           </div>
           <Label className="flex cursor-pointer items-center gap-2 text-[12px] font-normal text-muted-foreground">

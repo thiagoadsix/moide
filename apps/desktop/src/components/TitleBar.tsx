@@ -4,10 +4,12 @@ import { APP_DISPLAY_NAME } from '@moide/protocol';
 import { isTauriEnv } from '../lib/daemon';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSidebar } from './ui/sidebar';
-import { PanelLeftIcon, RestoreIcon } from './icons';
+import { RestoreIcon } from './icons';
 import { XIcon, type XIconHandle } from './ui/x';
 import { MaximizeIcon, type MaximizeIconHandle } from './ui/maximize';
 import { MinimizeIcon, type MinimizeIconHandle } from './ui/minimize';
+import { PanelLeftCloseIcon, type PanelLeftCloseIconHandle } from './ui/panel-left-close';
+import { PanelLeftOpenIcon, type PanelLeftOpenIconHandle } from './ui/panel-left-open';
 
 /** No official low-effort Tauri API for this without pulling in the OS
  * plugin — UA/platform sniffing is the standard lightweight workaround for
@@ -40,6 +42,8 @@ export function TitleBar() {
   const minimizeIconRef = useRef<MinimizeIconHandle>(null);
   const maximizeIconRef = useRef<MaximizeIconHandle>(null);
   const closeIconRef = useRef<XIconHandle>(null);
+  const panelCloseIconRef = useRef<PanelLeftCloseIconHandle>(null);
+  const panelOpenIconRef = useRef<PanelLeftOpenIconHandle>(null);
 
   useEffect(() => {
     if (!isTauriEnv()) return;
@@ -118,8 +122,20 @@ export function TitleBar() {
       aria-label={t('sidebar.toggle')}
       aria-pressed={sidebarCollapsed}
       onClick={toggleSidebar}
+      onMouseEnter={() => {
+        panelCloseIconRef.current?.startAnimation();
+        panelOpenIconRef.current?.startAnimation();
+      }}
+      onMouseLeave={() => {
+        panelCloseIconRef.current?.stopAnimation();
+        panelOpenIconRef.current?.stopAnimation();
+      }}
     >
-      <PanelLeftIcon className="size-[13px]" />
+      {sidebarCollapsed ? (
+        <PanelLeftOpenIcon ref={panelOpenIconRef} size={13} />
+      ) : (
+        <PanelLeftCloseIcon ref={panelCloseIconRef} size={13} />
+      )}
     </button>
   );
 
