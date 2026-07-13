@@ -200,12 +200,19 @@ export const GitSettingsSchema = z.object({
 });
 export type GitSettings = z.infer<typeof GitSettingsSchema>;
 
+export const OnboardingSettingsSchema = z.object({
+  // tour id -> highest tour definition version the user completed or skipped
+  completedTours: z.record(z.string(), z.number()),
+});
+export type OnboardingSettings = z.infer<typeof OnboardingSettingsSchema>;
+
 /** User-configurable app settings, persisted daemon-side in `settings.json`
  * (see `agent-host/src/settings-manager.ts`) — shared across every window,
  * unlike UI-only preferences (theme, locale) which live in each window's own
  * `localStorage` and never touch the daemon. */
 export const AppSettingsSchema = z.object({
   git: GitSettingsSchema,
+  onboarding: OnboardingSettingsSchema,
   /** Per-adapter launch customization, keyed by `AgentAdapter.id` — a
    * missing entry means "use that adapter's own defaults" (every declared
    * field's own `default`, no extra args). Deliberately adapter-agnostic:
