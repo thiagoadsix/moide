@@ -8,8 +8,9 @@ apps/desktop/src-tauri/target/
 # Git Workspaces — worktree directories created by the app
 .worktrees/
 
-# Local tool state — not project source
-.claude/
+# Local tool state — not project source (but project skills are shared source)
+.claude/*
+!.claude/skills/
 skills-lock.json
 
 # Env files
