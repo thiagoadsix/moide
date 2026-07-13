@@ -1,0 +1,1261 @@
+<!--
+  Proposal A — Modal dialogs, project-first workspace creation.
+
+  Rationale:
+  - Two distinct jobs ("register a repo" vs "start a task in a repo") get two distinct,
+    single-purpose surfaces instead of two look-alike inline panels stacked in the sidebar —
+    the modal chrome itself (icon treatment, title, one-line subtitle) tells the user which
+    flow they're in before they read a single field label.
+  - "New workspace" step 1 is a project picker, not a retyped path — an existing project is
+    one radio-card click away, and "+ Add new project" composes the other flow inline instead
+    of forcing a cancel-and-restart. The two entry points converge instead of colliding.
+  - Step 2 only appears once a project is chosen (or auto-reveals when there's exactly one
+    project), so the form never shows fields that don't apply yet.
+  - Branch name never suggests existing branches: a git worktree can only ever check out a
+    branch that isn't already checked out elsewhere, so every workspace needs a brand-new,
+    unique branch — the field is a plain input (+ shuffle-a-name button), not a combobox with
+    a dropdown of existing branches. Base branch is the opposite case on purpose: picking an
+    existing branch there is correct (you're branching FROM it, not checking it out), so it
+    keeps its combobox-with-existing-branches treatment.
+  - Tradeoff: modals interrupt flow more than inline sidebar panels — they steal focus, dim
+    the rest of the app, and add an open/close beat that an inline panel doesn't. For a
+    two-field "Add project" form that cost is arguably not worth paying, but it buys an
+    unambiguous, composable "New workspace" flow, which is the more error-prone of the two
+    today.
+  - This file is a static visual prototype only — no real app source was touched. Vanilla JS
+    below only toggles which dialog is visible; it has no relation to the real client code.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>moIDE — Proposal A: Modal dialogs, project-first workspace</title>
+<style>
+  :root {
+    --page-bg: #0a0a0b;
+    --bg: #18181a;
+    --bg-raised: #1e1e21;
+    --bg-inset: #131315;
+    --line: #2c2c30;
+    --text: #e8e8ea;
+    --muted: #8a8a90;
+    --dim: #5a5a60;
+    --accent: #e8e8ea;
+    --accent-ink: #18181a;
+    --danger: #c25b5b;
+    --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+    --ui: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 10px;
+    --r-xl: 14px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--page-bg);
+    color: var(--text);
+    font-family: var(--ui);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  svg { display: block; }
+
+  .icon {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* ---------- page scaffold ---------- */
+
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 32px 24px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .page-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .page-meta .kicker {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .page-meta h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .page-meta p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    max-width: 62ch;
+    line-height: 1.5;
+  }
+
+  /* ---------- app-shell mockup ---------- */
+
+  .app-shell {
+    display: flex;
+    height: 560px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-xl);
+    overflow: hidden;
+    background: var(--bg-inset);
+  }
+
+  .sidebar {
+    width: 300px;
+    flex: none;
+    background: var(--bg);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    padding: 12px 10px;
+    gap: 2px;
+    overflow-y: auto;
+  }
+
+  .sidebar-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .sidebar-group-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 6px 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .sidebar-group-label .icon { opacity: 0.6; width: 12px; height: 12px; }
+
+  .sidebar-nav-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 8px;
+    border-radius: var(--r-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .sidebar-nav-btn:hover { background: var(--bg-raised); }
+
+  .sidebar-nav-btn .icon { color: var(--muted); }
+
+  .sidebar-separator {
+    height: 1px;
+    background: var(--line);
+    margin: 10px 2px;
+    flex: none;
+  }
+
+  .project-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-left: 1px solid var(--line);
+    padding-left: 5px;
+    overflow-y: auto;
+  }
+
+  .project-item + .project-item {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  .project-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 4px;
+    border-radius: var(--r-sm);
+    color: var(--muted);
+    font-size: 12px;
+    cursor: default;
+  }
+
+  .project-header:hover { background: var(--bg-raised); }
+
+  .project-header .icon { color: var(--muted); opacity: 0.85; width: 13px; height: 13px; }
+
+  .project-name {
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .project-header .chev {
+    color: var(--dim);
+    transform: rotate(-90deg);
+    width: 12px;
+    height: 12px;
+  }
+
+  .project-add-btn {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: var(--dim);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+  }
+
+  .project-add-btn:hover { background: var(--line); color: var(--text); }
+
+  .workspace-sub {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 2px 0 4px 12px;
+  }
+
+  .workspace-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: var(--r-sm);
+    border: 1px solid transparent;
+    font-size: 12.5px;
+    cursor: default;
+  }
+
+  .workspace-row:hover { background: var(--bg-raised); }
+  .workspace-row.selected { background: var(--bg-raised); border-color: var(--line); }
+
+  .lamp {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--dim);
+  }
+
+  .lamp.running { background: var(--text); box-shadow: 0 0 0 2px rgba(232,232,234,0.12); }
+
+  .workspace-branch {
+    flex: 1;
+    min-width: 0;
+    font-weight: 500;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .workspace-badge {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    background: var(--bg-raised);
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .status-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--bg-raised);
+  }
+
+  .status-pill .dot-wrap {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-inset);
+  }
+
+  .status-pill .lamp.running { background: var(--text); }
+
+  .status-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .status-text .s1 { font-size: 12px; color: var(--text); }
+  .status-text .s2 { font-size: 10.5px; color: var(--muted); font-family: var(--mono); }
+
+  .canvas-placeholder {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dim);
+    font-size: 12.5px;
+    background:
+      repeating-linear-gradient(135deg, rgba(255,255,255,0.012) 0 2px, transparent 2px 14px);
+  }
+
+  .canvas-placeholder .inner {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .canvas-placeholder .inner strong {
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 12.5px;
+  }
+
+  /* ---------- dialogs (shared) ---------- */
+
+  .dlg-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(6, 6, 7, 0.72);
+    display: none;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 8vh 16px 16px;
+    z-index: 50;
+  }
+
+  .dlg-overlay.open { display: flex; }
+
+  .dlg {
+    width: 100%;
+    max-width: 440px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--r-xl);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.55), 0 2px 8px rgba(0,0,0,0.4);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .dlg-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dlg-icon {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-md);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+  }
+
+  /* "Add project" reads as the plain/secondary, setup-y action: outline badge,
+     muted icon. */
+  .dlg-icon--secondary {
+    background: var(--bg-inset);
+    color: var(--muted);
+  }
+
+  /* "New workspace" reads as the primary, everyday action: inverted fill so it
+     visually outranks the secondary flow without introducing any hue. */
+  .dlg-icon--primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .dlg-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+    padding-top: 2px;
+  }
+
+  .dlg-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .dlg-subtitle {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .dlg-close {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-sm);
+    border: none;
+    background: transparent;
+    color: var(--dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .dlg-close:hover { background: var(--line); color: var(--text); }
+
+  .dlg-body {
+    padding: 16px 20px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-height: 56vh;
+    overflow-y: auto;
+  }
+
+  .dlg-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 14px 20px 18px;
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--bg-inset);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 7px 14px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .btn:hover { background: var(--bg); border-color: var(--dim); }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  .btn-primary:hover { background: #f4f4f5; border-color: #f4f4f5; }
+
+  .btn-primary[disabled], .btn[disabled] {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* ---------- form fields ---------- */
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .field-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .field-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .field-input {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 8px 9px;
+  }
+
+  .field-input.mono { font-family: var(--mono); }
+
+  .field-input::placeholder { color: var(--dim); }
+
+  .field-input:focus {
+    outline: none;
+    border-color: var(--dim);
+  }
+
+  .browse-btn {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-inset);
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .browse-btn:hover { background: var(--bg); color: var(--text); }
+
+  .field-hint {
+    font-size: 11px;
+    color: var(--dim);
+    line-height: 1.4;
+  }
+
+  /* ---------- project radio list (step 1) ---------- */
+
+  .step-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .step-label .step-num {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid var(--dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .project-radio-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .project-radio-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--bg-inset);
+    cursor: pointer;
+  }
+
+  .project-radio-card:hover { border-color: var(--dim); }
+
+  .project-radio-card.selected {
+    border-color: var(--text);
+    background: var(--bg);
+  }
+
+  .radio-dot {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid var(--dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .project-radio-card.selected .radio-dot {
+    border-color: var(--text);
+  }
+
+  .radio-dot::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text);
+    display: none;
+  }
+
+  .project-radio-card.selected .radio-dot::after { display: block; }
+
+  .project-radio-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .project-radio-text .name {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .project-radio-text .path {
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .add-project-inline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 4px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    align-self: flex-start;
+  }
+
+  .add-project-inline:hover { color: var(--text); }
+  .add-project-inline .icon { width: 13px; height: 13px; }
+
+  /* inline compose (add-project form embedded inside the workspace dialog) */
+
+  .inline-compose {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    border: 1px dashed var(--line);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+  }
+
+  .inline-compose.open { display: flex; }
+
+  .inline-compose-back {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    align-self: flex-start;
+    padding: 0;
+  }
+
+  .inline-compose-back:hover { color: var(--text); }
+
+  /* ---------- combobox (branch / base-branch) ---------- */
+
+  .combobox {
+    position: relative;
+  }
+
+  .combobox-dropdown {
+    margin-top: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--bg-inset);
+    overflow: hidden;
+  }
+
+  .combobox-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    font-size: 12px;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .combobox-item:hover { background: var(--bg-raised); }
+
+  .combobox-item + .combobox-item { border-top: 1px solid var(--line); }
+
+  .combobox-item--create {
+    color: var(--text);
+  }
+
+  .combobox-item--create .icon { color: var(--muted); width: 13px; height: 13px; }
+
+  .combobox-item--create b { font-weight: 600; }
+
+  /* ---------- adapter picker ---------- */
+
+  .adapter-picker {
+    display: flex;
+    gap: 8px;
+  }
+
+  .adapter-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-inset);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .adapter-btn:hover { border-color: var(--dim); }
+
+  .adapter-btn.selected {
+    border-color: var(--text);
+    background: var(--bg);
+  }
+
+  .adapter-btn .icon { color: var(--muted); }
+  .adapter-btn.selected .icon { color: var(--text); }
+
+  /* ---------- static snapshot section ---------- */
+
+  .snapshot-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .snapshot-section h2 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .snapshot-section h2 span {
+    color: var(--dim);
+    font-weight: 400;
+  }
+
+  .static-frame {
+    background: var(--page-bg);
+    border: 1px dashed var(--line);
+    border-radius: var(--r-xl);
+    padding: 40px 16px;
+    display: flex;
+    justify-content: center;
+  }
+
+  .static-frame .dlg {
+    position: static;
+    max-width: 460px;
+  }
+</style>
+</head>
+<body>
+
+<div class="page">
+  <div class="page-meta">
+    <span class="kicker">moIDE · sidebar UX mockup · proposal A</span>
+    <h1>Modal dialogs, project-first workspace creation</h1>
+    <p>
+      Static HTML/CSS prototype. "New workspace" and "Add project" each open a centered dialog
+      instead of an inline sidebar panel. Click the two buttons at the top of the sidebar below
+      to try the interactive open/close state; a fully-expanded reference snapshot of the
+      "New workspace" dialog is also rendered further down the page.
+    </p>
+  </div>
+
+  <!-- ============== SIDEBAR + APP SHELL MOCKUP ============== -->
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-group">
+        <div class="sidebar-group-label">
+          <svg class="icon" viewBox="0 0 16 16"><circle cx="4" cy="12" r="1.6"/><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.6"/><path d="M4 5.6V10.4"/><path d="M4 8c0-2 2-2.8 4-2.8h2.6"/></svg>
+          <span>Workspaces</span>
+        </div>
+
+        <button type="button" class="sidebar-nav-btn" onclick="openDialog('newWorkspaceDialog')">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>
+          <span>New workspace</span>
+        </button>
+        <button type="button" class="sidebar-nav-btn" onclick="openDialog('addProjectDialog')">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M2 4.2a1 1 0 0 1 1-1h3.3l1.3 1.4H13a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/><path d="M8 7.6v3.2M6.4 9.2h3.2"/></svg>
+          <span>Add project</span>
+        </button>
+      </div>
+
+      <div class="sidebar-separator"></div>
+
+      <div class="sidebar-group" style="flex:1; min-height:0;">
+        <div class="sidebar-group-label">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M2 4.2a1 1 0 0 1 1-1h3.3l1.3 1.4H13a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>
+          <span>Projects</span>
+        </div>
+
+        <div class="project-list">
+          <div class="project-item">
+            <div class="project-header">
+              <svg class="icon chev" viewBox="0 0 16 16"><path d="M10 3L6 8l4 5"/></svg>
+              <svg class="icon" viewBox="0 0 16 16"><path d="M2 4.2a1 1 0 0 1 1-1h3.3l1.3 1.4H13a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>
+              <span class="project-name" title="/Users/thiago/dev/moIDE">moIDE</span>
+              <button type="button" class="project-add-btn" title="New workspace"><svg class="icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+            </div>
+            <div class="workspace-sub">
+              <div class="workspace-row selected">
+                <span class="lamp running"></span>
+                <span class="workspace-branch">feat/sidebar-dialogs</span>
+                <span class="workspace-badge">↑2</span>
+              </div>
+              <div class="workspace-row">
+                <span class="lamp"></span>
+                <span class="workspace-branch">fix/pty-resize</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="project-item">
+            <div class="project-header">
+              <svg class="icon chev" viewBox="0 0 16 16"><path d="M10 3L6 8l4 5"/></svg>
+              <svg class="icon" viewBox="0 0 16 16"><path d="M2 4.2a1 1 0 0 1 1-1h3.3l1.3 1.4H13a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>
+              <span class="project-name" title="/Users/thiago/dev/acme-api">acme-api</span>
+              <button type="button" class="project-add-btn" title="New workspace"><svg class="icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+            </div>
+            <div class="workspace-sub">
+              <div class="workspace-row">
+                <span class="lamp running"></span>
+                <span class="workspace-branch">feat/rate-limit</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-pill">
+          <span class="dot-wrap"><span class="lamp running"></span></span>
+          <div class="status-text">
+            <span class="s1">Connected</span>
+            <span class="s2">127.0.0.1:51342</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="canvas-placeholder">
+      <div class="inner">
+        <strong>feat/sidebar-dialogs</strong>
+        <span>terminal / editor pane area — not part of this mockup</span>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============== STATIC REFERENCE SNAPSHOT ============== -->
+  <div class="snapshot-section">
+    <h2>Reference snapshot <span>— "New workspace" dialog, project already chosen, step 2 expanded (rendered open, no click needed)</span></h2>
+    <div class="static-frame">
+      <div class="dlg">
+        <div class="dlg-header">
+          <div class="dlg-icon dlg-icon--primary">
+            <svg class="icon" viewBox="0 0 16 16"><circle cx="4" cy="12" r="1.6"/><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.6"/><path d="M4 5.6V10.4"/><path d="M4 8c0-2 2-2.8 4-2.8h2.6"/></svg>
+          </div>
+          <div class="dlg-heading">
+            <span class="dlg-title">New workspace</span>
+            <span class="dlg-subtitle">Start a new branch + task inside an existing project.</span>
+          </div>
+        </div>
+        <div class="dlg-body">
+          <div class="field">
+            <span class="step-label"><span class="step-num">1</span>Choose a project</span>
+            <div class="project-radio-list">
+              <div class="project-radio-card">
+                <span class="radio-dot"></span>
+                <span class="project-radio-text">
+                  <span class="name">acme-api</span>
+                  <span class="path">/Users/thiago/dev/acme-api</span>
+                </span>
+              </div>
+              <div class="project-radio-card selected">
+                <span class="radio-dot"></span>
+                <span class="project-radio-text">
+                  <span class="name">moIDE</span>
+                  <span class="path">/Users/thiago/dev/moIDE</span>
+                </span>
+              </div>
+            </div>
+            <button type="button" class="add-project-inline">
+              <svg class="icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>
+              Add new project
+            </button>
+          </div>
+
+          <div class="field">
+            <span class="step-label"><span class="step-num">2</span>Configure workspace</span>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Branch name</span>
+            <div class="field-row">
+              <input class="field-input mono" value="feat/billing-flow" readonly />
+              <button type="button" class="browse-btn" title="Shuffle a new name">
+                <svg class="icon" viewBox="0 0 16 16"><path d="M3 8a5 5 0 0 1 5-5 5.4 5.4 0 0 1 3.7 1.5L13 6"/><path d="M13 2.6V6H9.6"/><path d="M13 8a5 5 0 0 1-5 5 5.4 5.4 0 0 1-3.7-1.5L3 10"/><path d="M3 13.4V10h3.4"/></svg>
+              </button>
+            </div>
+            <span class="field-hint">Always a brand-new branch — a worktree can't reuse a branch checked out elsewhere, so existing branches aren't suggested here.</span>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Base branch <span style="text-transform:none; font-weight:400; color:var(--muted);">— branching from</span></span>
+            <div class="combobox">
+              <div class="field-row">
+                <input class="field-input mono" value="main" readonly />
+              </div>
+              <div class="combobox-dropdown">
+                <div class="combobox-item">main</div>
+                <div class="combobox-item">develop</div>
+                <div class="combobox-item">feat/rate-limit</div>
+              </div>
+            </div>
+            <span class="field-hint">Existing branches are expected here — you're branching from one, not checking it out.</span>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Agent</span>
+            <div class="adapter-picker">
+              <button type="button" class="adapter-btn selected">
+                <svg class="icon" viewBox="0 0 16 16"><rect x="3" y="4" width="10" height="8" rx="2"/><circle cx="6" cy="8" r="1"/><circle cx="10" cy="8" r="1"/><path d="M8 2v2"/></svg>
+                Claude Code
+              </button>
+              <button type="button" class="adapter-btn">
+                <svg class="icon" viewBox="0 0 16 16"><path d="M2 3h12v10H2z"/><path d="M4.2 6.2 6.6 8l-2.4 1.8"/><path d="M8 10.2h4"/></svg>
+                Shell
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="dlg-footer">
+          <button type="button" class="btn">Cancel</button>
+          <button type="button" class="btn btn-primary">Create workspace</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============== INTERACTIVE OVERLAYS (closed by default) ============== -->
+
+<div class="dlg-overlay" id="addProjectDialog" onclick="if(event.target===this) closeDialog('addProjectDialog')">
+  <div class="dlg">
+    <div class="dlg-header">
+      <div class="dlg-icon dlg-icon--secondary">
+        <svg class="icon" viewBox="0 0 16 16"><path d="M2 4.2a1 1 0 0 1 1-1h3.3l1.3 1.4H13a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/><path d="M8 7.6v3.2M6.4 9.2h3.2"/></svg>
+      </div>
+      <div class="dlg-heading">
+        <span class="dlg-title">Add project</span>
+        <span class="dlg-subtitle">Register a repository you'll create workspaces from.</span>
+      </div>
+      <button type="button" class="dlg-close" onclick="closeDialog('addProjectDialog')">
+        <svg class="icon" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="dlg-body">
+      <div class="field">
+        <span class="field-label">Repository path</span>
+        <div class="field-row">
+          <input class="field-input mono" placeholder="absolute path to the git repository" />
+          <button type="button" class="browse-btn" title="Browse…">
+            <svg class="icon" viewBox="0 0 16 16"><path d="M2 5.4a1 1 0 0 1 1-1h2.6l1 1.2H13a1 1 0 0 1 1 1V11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="dlg-footer">
+      <button type="button" class="btn" onclick="closeDialog('addProjectDialog')">Cancel</button>
+      <button type="button" class="btn btn-primary">Add</button>
+    </div>
+  </div>
+</div>
+
+<div class="dlg-overlay" id="newWorkspaceDialog" onclick="if(event.target===this) closeDialog('newWorkspaceDialog')">
+  <div class="dlg">
+    <div class="dlg-header">
+      <div class="dlg-icon dlg-icon--primary">
+        <svg class="icon" viewBox="0 0 16 16"><circle cx="4" cy="12" r="1.6"/><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.6"/><path d="M4 5.6V10.4"/><path d="M4 8c0-2 2-2.8 4-2.8h2.6"/></svg>
+      </div>
+      <div class="dlg-heading">
+        <span class="dlg-title">New workspace</span>
+        <span class="dlg-subtitle">Start a new branch + task inside an existing project.</span>
+      </div>
+      <button type="button" class="dlg-close" onclick="closeDialog('newWorkspaceDialog')">
+        <svg class="icon" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="dlg-body">
+      <div class="field" id="wsStep1">
+        <span class="step-label"><span class="step-num">1</span>Choose a project</span>
+        <div class="project-radio-list" id="wsProjectList">
+          <div class="project-radio-card" onclick="selectProject(this)">
+            <span class="radio-dot"></span>
+            <span class="project-radio-text">
+              <span class="name">acme-api</span>
+              <span class="path">/Users/thiago/dev/acme-api</span>
+            </span>
+          </div>
+          <div class="project-radio-card" onclick="selectProject(this)">
+            <span class="radio-dot"></span>
+            <span class="project-radio-text">
+              <span class="name">moIDE</span>
+              <span class="path">/Users/thiago/dev/moIDE</span>
+            </span>
+          </div>
+        </div>
+        <button type="button" class="add-project-inline" id="wsAddProjectLink" onclick="toggleInlineCompose(true)">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>
+          Add new project
+        </button>
+
+        <div class="inline-compose" id="wsInlineCompose">
+          <button type="button" class="inline-compose-back" onclick="toggleInlineCompose(false)">
+            <svg class="icon" viewBox="0 0 16 16"><path d="M10 3L6 8l4 5"/></svg>
+            Back to project list
+          </button>
+          <div class="field">
+            <span class="field-label">Repository path</span>
+            <div class="field-row">
+              <input class="field-input mono" id="wsNewProjectPath" placeholder="absolute path to the git repository" />
+              <button type="button" class="browse-btn" title="Browse…">
+                <svg class="icon" viewBox="0 0 16 16"><path d="M2 5.4a1 1 0 0 1 1-1h2.6l1 1.2H13a1 1 0 0 1 1 1V11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>
+              </button>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="btn" onclick="toggleInlineCompose(false)">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="addInlineProject()">Add</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="wsStep2" style="display:none; flex-direction:column; gap:14px;">
+        <div class="field">
+          <span class="step-label"><span class="step-num">2</span>Configure workspace</span>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Branch name</span>
+          <div class="field-row">
+            <input class="field-input mono" id="wsBranchInput" value="feat/rusty-otter" />
+            <button type="button" class="browse-btn" title="Shuffle a new name" onclick="shuffleBranchName()">
+              <svg class="icon" viewBox="0 0 16 16"><path d="M3 8a5 5 0 0 1 5-5 5.4 5.4 0 0 1 3.7 1.5L13 6"/><path d="M13 2.6V6H9.6"/><path d="M13 8a5 5 0 0 1-5 5 5.4 5.4 0 0 1-3.7-1.5L3 10"/><path d="M3 13.4V10h3.4"/></svg>
+            </button>
+          </div>
+          <span class="field-hint">Always a brand-new branch — a branch already checked out in another workspace can't be reused, so existing branches aren't suggested here.</span>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Base branch <span style="text-transform:none; font-weight:400; color:var(--muted);">— branching from</span></span>
+          <div class="combobox">
+            <div class="field-row">
+              <input
+                class="field-input mono"
+                id="wsBaseBranchInput"
+                placeholder="default: current branch"
+                onfocus="document.getElementById('wsBaseBranchDropdown').style.display='block'"
+                onblur="setTimeout(function(){ document.getElementById('wsBaseBranchDropdown').style.display='none'; }, 150)"
+              />
+            </div>
+            <div class="combobox-dropdown" id="wsBaseBranchDropdown" style="display:none;">
+              <div class="combobox-item" onclick="pickBaseBranch(this)">main</div>
+              <div class="combobox-item" onclick="pickBaseBranch(this)">develop</div>
+              <div class="combobox-item" onclick="pickBaseBranch(this)">feat/rate-limit</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Agent</span>
+          <div class="adapter-picker">
+            <button type="button" class="adapter-btn selected" onclick="selectAdapter(this)">
+              <svg class="icon" viewBox="0 0 16 16"><rect x="3" y="4" width="10" height="8" rx="2"/><circle cx="6" cy="8" r="1"/><circle cx="10" cy="8" r="1"/><path d="M8 2v2"/></svg>
+              Claude Code
+            </button>
+            <button type="button" class="adapter-btn" onclick="selectAdapter(this)">
+              <svg class="icon" viewBox="0 0 16 16"><path d="M2 3h12v10H2z"/><path d="M4.2 6.2 6.6 8l-2.4 1.8"/><path d="M8 10.2h4"/></svg>
+              Shell
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="dlg-footer">
+      <button type="button" class="btn" onclick="closeDialog('newWorkspaceDialog')">Cancel</button>
+      <button type="button" class="btn btn-primary">Create workspace</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  function openDialog(id) {
+    document.getElementById(id).classList.add('open');
+  }
+  function closeDialog(id) {
+    document.getElementById(id).classList.remove('open');
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.dlg-overlay.open').forEach(function (el) {
+        el.classList.remove('open');
+      });
+    }
+  });
+
+  function selectProject(card) {
+    document.querySelectorAll('#wsProjectList .project-radio-card').forEach(function (el) {
+      el.classList.remove('selected');
+    });
+    card.classList.add('selected');
+    document.getElementById('wsStep2').style.display = 'flex';
+  }
+
+  function selectAdapter(btn) {
+    var parent = btn.parentElement;
+    parent.querySelectorAll('.adapter-btn').forEach(function (el) {
+      el.classList.remove('selected');
+    });
+    btn.classList.add('selected');
+  }
+
+  function toggleInlineCompose(open) {
+    var compose = document.getElementById('wsInlineCompose');
+    var list = document.getElementById('wsProjectList');
+    var link = document.getElementById('wsAddProjectLink');
+    if (open) {
+      compose.classList.add('open');
+      list.style.display = 'none';
+      link.style.display = 'none';
+    } else {
+      compose.classList.remove('open');
+      list.style.display = 'flex';
+      link.style.display = 'flex';
+    }
+  }
+
+  function addInlineProject() {
+    var pathInput = document.getElementById('wsNewProjectPath');
+    var path = pathInput.value.trim() || '/Users/thiago/dev/new-project';
+    var name = path.split('/').filter(Boolean).pop();
+
+    var list = document.getElementById('wsProjectList');
+    list.querySelectorAll('.project-radio-card').forEach(function (el) {
+      el.classList.remove('selected');
+    });
+
+    var card = document.createElement('div');
+    card.className = 'project-radio-card selected';
+    card.setAttribute('onclick', 'selectProject(this)');
+    card.innerHTML =
+      '<span class="radio-dot"></span>' +
+      '<span class="project-radio-text">' +
+      '<span class="name">' + name + '</span>' +
+      '<span class="path">' + path + '</span>' +
+      '</span>';
+    list.appendChild(card);
+
+    pathInput.value = '';
+    toggleInlineCompose(false);
+    document.getElementById('wsStep2').style.display = 'flex';
+  }
+
+  var BRANCH_ADJ = ['rusty', 'quiet', 'bold', 'lucky', 'swift', 'amber', 'curious', 'tidy'];
+  var BRANCH_NOUN = ['otter', 'falcon', 'ember', 'ridge', 'harbor', 'sparrow', 'comet', 'ferret'];
+  function shuffleBranchName() {
+    var adj = BRANCH_ADJ[Math.floor(Math.random() * BRANCH_ADJ.length)];
+    var noun = BRANCH_NOUN[Math.floor(Math.random() * BRANCH_NOUN.length)];
+    document.getElementById('wsBranchInput').value = 'feat/' + adj + '-' + noun;
+  }
+
+  function pickBaseBranch(el) {
+    document.getElementById('wsBaseBranchInput').value = el.textContent.trim();
+    document.getElementById('wsBaseBranchDropdown').style.display = 'none';
+  }
+</script>
+</body>
+</html>

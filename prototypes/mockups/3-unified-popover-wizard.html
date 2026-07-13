@@ -1,0 +1,1105 @@
+<!--
+  Proposal C — Unified "+" launcher, popover wizard
+  Rationale / tradeoffs:
+  - Single entry point kills the "which button do I press" ambiguity: there is exactly one
+    affordance for "start something new," and the popover's first screen teaches the
+    Project vs. Workspace distinction with two clearly-labeled cards instead of two
+    look-alike stacked buttons competing for attention at the top of the sidebar.
+  - It's an anchored popover, not a modal: no full-screen backdrop, nothing else in the
+    app dims or blocks, it opens right next to where you clicked and closes the moment
+    you submit or click away — closer to a command palette than a form page, so it stays
+    fast for the common case (open, pick, done).
+  - "New Workspace" becomes composition-aware: step 1 is a searchable pick-list of
+    already-registered Projects (name + path) instead of re-typing a repo path, then step 2
+    shows branch / base branch / adapter — so a workspace now visibly derives from a
+    project instead of being a disconnected parallel form.
+  - Main tradeoff: this is the biggest structural change of the three proposals. It removes
+    two persistent header buttons in favor of one overloaded control, and introduces real
+    state (steps, back-navigation, a selected project) inside what used to be a static
+    sidebar header. A 2-step wizard plus a searchable list has to fit inside a ~280px
+    popover, which gets tight/scrolly once the project list or a combobox dropdown grows.
+  - The zero-projects case has to be handled explicitly (an empty state inside step 1 that
+    redirects into "Add Project") since the wizard can no longer assume there is a project
+    to branch from — that branching logic didn't exist before because the two forms were
+    independent.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Proposal C — Unified popover wizard</title>
+<style>
+  :root {
+    --page-bg: #0a0a0b;
+    --bg: #18181a;
+    --bg-raised: #1e1e21;
+    --bg-inset: #131315;
+    --line: #2c2c30;
+    --text: #e8e8ea;
+    --muted: #8a8a90;
+    --dim: #5a5a60;
+    --accent: #e8e8ea;
+    --accent-ink: #18181a;
+    --danger: #c25b5b;
+    --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+    --ui: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+    --radius-xl: 14px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--page-bg);
+    color: var(--text);
+    font-family: var(--ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    padding: 40px 24px 96px;
+  }
+
+  .page-header {
+    max-width: 920px;
+    margin: 0 auto 44px;
+  }
+
+  .page-header .kicker {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--dim);
+    font-weight: 600;
+    margin-bottom: 8px;
+  }
+
+  .page-header h1 {
+    font-size: 21px;
+    margin: 0 0 10px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+
+  .page-header p {
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--muted);
+    max-width: 660px;
+    margin: 0;
+  }
+
+  .demo-section {
+    max-width: 920px;
+    margin: 0 auto 60px;
+  }
+
+  .demo-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--dim);
+    font-weight: 600;
+    margin-bottom: 14px;
+  }
+
+  .demo-label .badge {
+    font-size: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--muted);
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-weight: 500;
+  }
+
+  /* ---------- app shell ---------- */
+
+  .app-shell {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    min-height: 600px;
+    box-shadow: 0 1px 0 rgba(0,0,0,.3), 0 20px 50px -20px rgba(0,0,0,.6);
+  }
+
+  .sidebar {
+    width: 304px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--line);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  }
+
+  .main-pane {
+    flex: 1;
+    background: var(--bg-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  }
+
+  .main-pane .placeholder {
+    text-align: center;
+    color: var(--dim);
+  }
+
+  .main-pane .placeholder .icon {
+    width: 30px;
+    height: 30px;
+    margin: 0 auto 10px;
+    color: var(--dim);
+    opacity: .6;
+  }
+
+  .main-pane .placeholder p {
+    font-size: 12.5px;
+    margin: 0;
+  }
+
+  /* ---------- sidebar header / launcher ---------- */
+
+  .sidebar-header {
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+    position: relative;
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    padding: 0 2px;
+  }
+
+  .brand {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: .01em;
+  }
+
+  .brand-meta {
+    font-size: 10.5px;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+
+  .new-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px 7px 10px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    color: var(--text);
+    font-family: var(--ui);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background .1s ease, border-color .1s ease;
+  }
+
+  .new-btn:hover { background: #232326; border-color: #3a3a3f; }
+
+  .new-btn .plus-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--text);
+  }
+
+  .new-btn .new-label {
+    flex: 1;
+    text-align: left;
+    font-weight: 500;
+  }
+
+  .new-btn .btn-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--line);
+    flex-shrink: 0;
+  }
+
+  .new-btn .chevron {
+    width: 13px;
+    height: 13px;
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform .15s ease;
+  }
+
+  .new-btn[aria-expanded="true"] .chevron {
+    transform: rotate(180deg);
+  }
+
+  /* ---------- popover ---------- */
+
+  .popover-anchor {
+    position: relative;
+  }
+
+  .popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: 284px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 3px 10px rgba(0,0,0,.4);
+    padding: 8px;
+    z-index: 30;
+  }
+
+  .popover[data-hidden="true"] {
+    display: none;
+  }
+
+  .popover-step[hidden] {
+    display: none;
+  }
+
+  .popover-titlebar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 2px 9px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .popover-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .popover-title .chooser-heading {
+    display: block;
+    padding: 4px 6px 8px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--dim);
+    font-weight: 600;
+  }
+
+  .back-btn {
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+  }
+
+  .back-btn:hover {
+    background: var(--bg-inset);
+    color: var(--text);
+    border-color: var(--line);
+  }
+
+  .back-btn svg { width: 13px; height: 13px; }
+
+  /* chooser cards */
+
+  .chooser-label {
+    padding: 3px 6px 8px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--dim);
+    font-weight: 600;
+  }
+
+  .option-card {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    width: 100%;
+    text-align: left;
+    padding: 9px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    font-family: var(--ui);
+  }
+
+  .option-card + .option-card { margin-top: 2px; }
+
+  .option-card:hover {
+    background: var(--bg-inset);
+    border-color: var(--line);
+  }
+
+  .option-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--text);
+  }
+
+  .option-icon svg { width: 15px; height: 15px; }
+
+  .option-text { min-width: 0; padding-top: 1px; }
+
+  .option-title {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .option-desc {
+    display: block;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 2px;
+    line-height: 1.4;
+  }
+
+  /* form fields */
+
+  .field-label {
+    display: block;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--dim);
+    font-weight: 600;
+    margin: 10px 2px 5px;
+  }
+
+  .field-label:first-of-type { margin-top: 2px; }
+
+  .field-input {
+    width: 100%;
+    padding: 7px 9px;
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-size: 12.5px;
+    font-family: var(--ui);
+  }
+
+  .field-input.mono { font-family: var(--mono); font-size: 11.5px; }
+
+  .field-input::placeholder { color: var(--dim); }
+
+  .field-input:focus {
+    outline: none;
+    border-color: #46464c;
+    background: #161618;
+  }
+
+  .input-row {
+    display: flex;
+    gap: 6px;
+  }
+
+  .input-row .field-input { flex: 1; min-width: 0; }
+
+  .browse-btn {
+    padding: 7px 10px;
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-family: var(--ui);
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .browse-btn:hover { color: var(--text); border-color: #3a3a3f; }
+
+  .combo-suggestion {
+    margin-top: 5px;
+    padding: 6px 8px;
+    background: var(--bg-inset);
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .combo-suggestion svg {
+    width: 11px;
+    height: 11px;
+    color: var(--dim);
+    flex-shrink: 0;
+  }
+
+  .combo-suggestion b {
+    color: var(--text);
+    font-weight: 600;
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+
+  .adapter-picker {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .adapter-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 6px;
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-family: var(--ui);
+    cursor: pointer;
+  }
+
+  .adapter-btn svg { width: 13px; height: 13px; }
+
+  .adapter-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  .adapter-btn:hover:not(.active) { border-color: #3a3a3f; color: var(--text); }
+
+  .popover-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 13px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  .btn-primary {
+    padding: 7px 14px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    font-family: var(--ui);
+    cursor: pointer;
+  }
+
+  .btn-primary:hover { opacity: .88; }
+
+  .btn-secondary {
+    padding: 7px 12px;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-family: var(--ui);
+    cursor: pointer;
+  }
+
+  .btn-secondary:hover { color: var(--text); border-color: #3a3a3f; }
+
+  /* project picker (step 1) */
+
+  .search-wrap { position: relative; margin-bottom: 8px; }
+
+  .search-icon {
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 12px;
+    height: 12px;
+    color: var(--dim);
+    pointer-events: none;
+  }
+
+  .search-input {
+    width: 100%;
+    padding: 7px 9px 7px 27px;
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-size: 12px;
+    font-family: var(--ui);
+  }
+
+  .search-input::placeholder { color: var(--dim); }
+  .search-input:focus { outline: none; border-color: #46464c; }
+
+  .project-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 216px;
+    overflow-y: auto;
+  }
+
+  .project-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 9px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-family: var(--ui);
+  }
+
+  .project-row:hover { background: var(--bg-inset); border-color: var(--line); }
+
+  .project-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+
+  .project-path {
+    font-size: 10.5px;
+    font-family: var(--mono);
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .demo-link {
+    display: block;
+    width: 100%;
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--dim);
+    background: none;
+    border: none;
+    border-top: 1px dashed var(--line);
+    cursor: pointer;
+    padding: 8px 4px 2px;
+    margin-top: 6px;
+    font-family: var(--ui);
+  }
+
+  .demo-link:hover { color: var(--muted); text-decoration: underline; }
+
+  /* empty state */
+
+  .empty-state { text-align: center; padding: 14px 8px 4px; }
+
+  .empty-state .empty-icon {
+    width: 26px;
+    height: 26px;
+    color: var(--dim);
+    margin: 0 auto 10px;
+    opacity: .7;
+  }
+
+  .empty-state p {
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.5;
+    margin: 0 0 14px;
+  }
+
+  /* ---------- sidebar list content ---------- */
+
+  .sidebar-content {
+    padding: 8px 8px 16px;
+    overflow-y: auto;
+    flex: 1;
+  }
+
+  .group-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--dim);
+    font-weight: 600;
+    padding: 12px 8px 6px;
+  }
+
+  .group-label:first-child { padding-top: 8px; }
+
+  .item-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    margin-bottom: 1px;
+    border: 1px solid transparent;
+  }
+
+  .item-row:hover { background: var(--bg-raised); }
+  .item-row.active { background: var(--bg-raised); border-color: var(--line); }
+
+  .item-icon { width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }
+
+  .item-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .item-title {
+    font-size: 12.5px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item-sub {
+    font-size: 10.5px;
+    color: var(--dim);
+    font-family: var(--mono);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .status-dot.running { background: var(--text); }
+  .status-dot.idle { background: transparent; border: 1px solid var(--dim); }
+
+  /* helper: prevent link default look for buttons acting as text */
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="page-header">
+    <div class="kicker">moIDE — sidebar UX proposal</div>
+    <h1>Proposal C — Unified "+" launcher, popover wizard</h1>
+    <p>
+      One "+" control replaces the two stacked "New workspace" / "Add project" buttons.
+      Clicking it opens a small anchored popover (not a modal) that first asks what you
+      want to create, then swaps its own content in place for either the one-field
+      "Add Project" form or a compact two-step "New Workspace" wizard that picks an
+      existing project before asking for branch details.
+    </p>
+  </div>
+
+  <!-- ================= LIVE INTERACTIVE DEMO ================= -->
+  <div class="demo-section">
+    <div class="demo-label">Live prototype <span class="badge">popover open by default — click cards to step through</span></div>
+
+    <div class="app-shell">
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <div class="brand-row">
+            <span class="brand">moIDE</span>
+            <span class="brand-meta">v0.4.2</span>
+          </div>
+
+          <div class="popover-anchor">
+            <button class="new-btn" id="newBtn" aria-haspopup="true" aria-expanded="true">
+              <svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span class="new-label">New</span>
+              <span class="btn-divider"></span>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+
+            <div class="popover" id="popover" data-hidden="false">
+
+              <!-- step 0: chooser -->
+              <div class="popover-step" data-step="chooser">
+                <div class="chooser-label">Create</div>
+                <button class="option-card" data-goto="add-project">
+                  <span class="option-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                  </span>
+                  <span class="option-text">
+                    <span class="option-title">Add project</span>
+                    <span class="option-desc">Register a repository</span>
+                  </span>
+                </button>
+                <button class="option-card" data-goto="workspace-1">
+                  <span class="option-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="14"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                  </span>
+                  <span class="option-text">
+                    <span class="option-title">New workspace</span>
+                    <span class="option-desc">Branch off an existing project</span>
+                  </span>
+                </button>
+              </div>
+
+              <!-- step: add project -->
+              <div class="popover-step" data-step="add-project" hidden>
+                <div class="popover-titlebar">
+                  <button class="back-btn" data-goto="chooser" aria-label="Back">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <span class="popover-title">Add project</span>
+                </div>
+
+                <label class="field-label">Repository path</label>
+                <div class="input-row">
+                  <input class="field-input mono" placeholder="absolute path to the git repository" value="/Users/thiago/dev/atlas-api">
+                  <button class="browse-btn">Browse</button>
+                </div>
+
+                <div class="popover-actions">
+                  <button class="btn-secondary" data-goto="chooser">Cancel</button>
+                  <button class="btn-primary" data-goto="chooser">Add</button>
+                </div>
+              </div>
+
+              <!-- step 1: pick project -->
+              <div class="popover-step" data-step="workspace-1" hidden>
+                <div class="popover-titlebar">
+                  <button class="back-btn" data-goto="chooser" aria-label="Back">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <span class="popover-title">New workspace — pick a project</span>
+                </div>
+
+                <div class="search-wrap">
+                  <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input class="search-input" placeholder="Search projects…">
+                </div>
+
+                <div class="project-list">
+                  <button class="project-row" data-goto="workspace-2" data-project="moIDE" data-path="/Users/thiago/dev/moIDE">
+                    <span class="project-name">moIDE</span>
+                    <span class="project-path">/Users/thiago/dev/moIDE</span>
+                  </button>
+                  <button class="project-row" data-goto="workspace-2" data-project="atlas-api" data-path="/Users/thiago/dev/atlas-api">
+                    <span class="project-name">atlas-api</span>
+                    <span class="project-path">/Users/thiago/dev/atlas-api</span>
+                  </button>
+                  <button class="project-row" data-goto="workspace-2" data-project="marketing-site" data-path="/Users/thiago/dev/marketing-site">
+                    <span class="project-name">marketing-site</span>
+                    <span class="project-path">/Users/thiago/dev/marketing-site</span>
+                  </button>
+                </div>
+
+                <button class="demo-link" data-goto="workspace-empty">(demo) simulate: no projects registered yet</button>
+              </div>
+
+              <!-- step 1b: empty state -->
+              <div class="popover-step" data-step="workspace-empty" hidden>
+                <div class="popover-titlebar">
+                  <button class="back-btn" data-goto="workspace-1" aria-label="Back">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <span class="popover-title">New workspace</span>
+                </div>
+                <div class="empty-state">
+                  <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                  <p>No projects registered yet.<br>Add one to branch a workspace from it.</p>
+                  <button class="btn-primary" data-goto="add-project" style="width:100%;">Add project</button>
+                </div>
+              </div>
+
+              <!-- step 2: branch details -->
+              <div class="popover-step" data-step="workspace-2" hidden>
+                <div class="popover-titlebar">
+                  <button class="back-btn" data-goto="workspace-1" aria-label="Back">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <span class="popover-title">New workspace — <span id="selProjLive">moIDE</span></span>
+                </div>
+
+                <label class="field-label">Branch name</label>
+                <input class="field-input" placeholder="e.g. feature/login" value="feature/popover-launcher">
+                <div class="combo-suggestion">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  Use "<b>feature/popover-launcher</b>" as new branch
+                </div>
+
+                <label class="field-label">Base branch</label>
+                <input class="field-input" placeholder="default: current branch">
+
+                <label class="field-label">Agent</label>
+                <div class="adapter-picker">
+                  <button class="adapter-btn active">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"/></svg>
+                    Claude Code
+                  </button>
+                  <button class="adapter-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    Shell
+                  </button>
+                </div>
+
+                <div class="popover-actions">
+                  <button class="btn-secondary" data-goto="workspace-1">Cancel</button>
+                  <button class="btn-primary" data-goto="chooser">Create workspace</button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+
+        <div class="sidebar-content">
+          <div class="group-label">Workspaces</div>
+          <div class="item-row active">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="14"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <div class="item-main">
+              <span class="item-title">moIDE — feature/login</span>
+              <span class="item-sub">Claude Code</span>
+            </div>
+            <span class="status-dot running" title="running"></span>
+          </div>
+          <div class="item-row">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="14"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <div class="item-main">
+              <span class="item-title">atlas-api — fix/auth-bug</span>
+              <span class="item-sub">shell</span>
+            </div>
+            <span class="status-dot idle" title="idle"></span>
+          </div>
+
+          <div class="group-label">Projects</div>
+          <div class="item-row">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <div class="item-main">
+              <span class="item-title">moIDE</span>
+              <span class="item-sub">/Users/thiago/dev/moIDE</span>
+            </div>
+          </div>
+          <div class="item-row">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <div class="item-main">
+              <span class="item-title">atlas-api</span>
+              <span class="item-sub">/Users/thiago/dev/atlas-api</span>
+            </div>
+          </div>
+          <div class="item-row">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <div class="item-main">
+              <span class="item-title">marketing-site</span>
+              <span class="item-sub">/Users/thiago/dev/marketing-site</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="main-pane">
+        <div class="placeholder">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <p>moIDE — feature/login is active in the terminal pane</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= STATIC SNAPSHOT: MID-WIZARD ================= -->
+  <div class="demo-section">
+    <div class="demo-label">Static snapshot <span class="badge">step 2 — project picked, branch fields shown (non-interactive)</span></div>
+
+    <div class="app-shell">
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <div class="brand-row">
+            <span class="brand">moIDE</span>
+            <span class="brand-meta">v0.4.2</span>
+          </div>
+
+          <div class="popover-anchor">
+            <button class="new-btn" aria-haspopup="true" aria-expanded="true" tabindex="-1">
+              <svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span class="new-label">New</span>
+              <span class="btn-divider"></span>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+
+            <div class="popover" data-hidden="false">
+              <div class="popover-step" data-step="workspace-2">
+                <div class="popover-titlebar">
+                  <button class="back-btn" aria-label="Back" tabindex="-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <span class="popover-title">New workspace — atlas-api</span>
+                </div>
+
+                <label class="field-label">Branch name</label>
+                <input class="field-input" placeholder="e.g. feature/login" value="fix/auth-bug" tabindex="-1">
+                <div class="combo-suggestion">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  Use "<b>fix/auth-bug</b>" as new branch
+                </div>
+
+                <label class="field-label">Base branch</label>
+                <input class="field-input" placeholder="default: current branch" value="main" tabindex="-1">
+
+                <label class="field-label">Agent</label>
+                <div class="adapter-picker">
+                  <button class="adapter-btn active" tabindex="-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"/></svg>
+                    Claude Code
+                  </button>
+                  <button class="adapter-btn" tabindex="-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    Shell
+                  </button>
+                </div>
+
+                <div class="popover-actions">
+                  <button class="btn-secondary" tabindex="-1">Cancel</button>
+                  <button class="btn-primary" tabindex="-1">Create workspace</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sidebar-content">
+          <div class="group-label">Workspaces</div>
+          <div class="item-row active">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="14"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <div class="item-main">
+              <span class="item-title">moIDE — feature/login</span>
+              <span class="item-sub">Claude Code</span>
+            </div>
+            <span class="status-dot running" title="running"></span>
+          </div>
+
+          <div class="group-label">Projects</div>
+          <div class="item-row">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <div class="item-main">
+              <span class="item-title">moIDE</span>
+              <span class="item-sub">/Users/thiago/dev/moIDE</span>
+            </div>
+          </div>
+          <div class="item-row">
+            <svg class="item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <div class="item-main">
+              <span class="item-title">atlas-api</span>
+              <span class="item-sub">/Users/thiago/dev/atlas-api</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="main-pane">
+        <div class="placeholder">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="14"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+          <p>Picking a base branch for the new atlas-api workspace</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  (function () {
+    var newBtn = document.getElementById('newBtn');
+    var popover = document.getElementById('popover');
+    var steps = popover.querySelectorAll('.popover-step');
+    var selProjLive = document.getElementById('selProjLive');
+
+    function showStep(name) {
+      steps.forEach(function (s) {
+        s.hidden = s.getAttribute('data-step') !== name;
+      });
+    }
+
+    function openPopover() {
+      popover.setAttribute('data-hidden', 'false');
+      newBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    function closePopover() {
+      popover.setAttribute('data-hidden', 'true');
+      newBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    newBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var isOpen = popover.getAttribute('data-hidden') === 'false';
+      if (isOpen) {
+        closePopover();
+      } else {
+        showStep('chooser');
+        openPopover();
+      }
+    });
+
+    popover.addEventListener('click', function (e) {
+      var target = e.target.closest('[data-goto]');
+      if (!target) return;
+      e.preventDefault();
+
+      if (target.hasAttribute('data-project')) {
+        selProjLive.textContent = target.getAttribute('data-project');
+      }
+
+      showStep(target.getAttribute('data-goto'));
+    });
+
+    // clicking outside the popover closes it (standard popover behavior)
+    document.addEventListener('click', function (e) {
+      if (!popover.contains(e.target) && e.target !== newBtn && !newBtn.contains(e.target)) {
+        closePopover();
+      }
+    });
+
+    popover.addEventListener('click', function (e) { e.stopPropagation(); });
+  })();
+</script>
+</body>
+</html>

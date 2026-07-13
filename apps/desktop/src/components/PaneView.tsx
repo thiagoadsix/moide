@@ -2,8 +2,10 @@ import { useRef, useState } from 'react';
 import type { SessionInfo } from '@moide/protocol';
 import { SESSION_DRAG_MIME_TYPE, type PaneNode } from '../lib/pane-tree';
 import type { DaemonClient } from '../lib/daemon';
+import { intentionallyKilledSessions } from '../lib/killed-sessions';
 import { TerminalView } from './Terminal';
 import { Lamp } from './Lamp';
+import { Plus, RotateCcw, SquareTerminal } from 'lucide-react';
 import { SplitHorizontalIcon, SplitVerticalIcon } from './icons';
 import { XIcon, type XIconHandle } from './ui/x';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
@@ -45,6 +47,12 @@ interface PaneViewProps {
    * `LeafPaneView`'s `onDrop` for why this can't just be another branch of
    * `onDropSession`. */
   onDropFiles(sessionId: string, files: File[]): void;
+  /** Starts a fresh session (reusing an ended one's cwd + adapter) from the
+   * pane's "Session ended" state — lands in this pane via the focused-pane
+   * assignment on `session.created` (see `App.tsx`). */
+  onCreateSession(cwd: string, adapterId: string): void;
+  /** Removes an ended session from the list — clears the pane's dead state. */
+  onRemoveSession(sessionId: string): void;
 }
 
 /** Recursive renderer for the split-pane tree — a `split` node becomes a
@@ -96,6 +104,8 @@ function LeafPaneView({
   onClose,
   onDropSession,
   onDropFiles,
+  onCreateSession,
+  onRemoveSession,
 }: PaneViewProps & { node: Extract<PaneNode, { type: 'leaf' }> }) {
   const { t } = useI18n();
   const session = node.sessionId ? (sessions.find((s) => s.id === node.sessionId) ?? null) : null;
@@ -238,7 +248,10 @@ function LeafPaneView({
                 variant="outline"
                 size="xs"
                 className="flex-none rounded-sm border-border bg-muted text-[11px] text-foreground hover:border-dim hover:bg-card dark:border-border dark:bg-muted dark:hover:border-dim dark:hover:bg-card"
-                onClick={() => client.send({ type: 'session.kill', sessionId: session.id })}
+                onClick={() => {
+                  intentionallyKilledSessions.add(session.id);
+                  client.send({ type: 'session.kill', sessionId: session.id });
+                }}
               >
                 {t('session.action.kill')}
               </Button>
@@ -250,12 +263,60 @@ function LeafPaneView({
         {paneControls}
       </header>
       {session ? (
-        <TerminalView client={client} session={session} />
+        session.status === 'exited' ? (
+          <SessionEndedPane
+            onNewSession={() => {
+              onFocus(node.id);
+              onCreateSession(session.cwd, session.adapterId);
+            }}
+            onRemove={() => onRemoveSession(session.id)}
+          />
+        ) : (
+          <TerminalView client={client} session={session} />
+        )
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-1 bg-muted p-6 text-center text-muted-foreground">
           <p className="m-0 max-w-[260px] text-[12px] leading-normal">{t('pane.empty.hint')}</p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Friendly stand-in for the frozen terminal once a session's process has
+ * stopped — a clear icon + message + the two next steps (start a fresh
+ * session here, or drop the dead one), instead of a black pane with a lone
+ * "[session ended]" line. Deliberately neutral about *why* it ended: the raw
+ * exit code can't tell a kill from a crash (a SIGHUP'd Claude Code and a real
+ * failure both surface as 129), so claiming "exited unexpectedly" would
+ * mislabel every intentional kill. */
+function SessionEndedPane({
+  onNewSession,
+  onRemove,
+}: {
+  onNewSession: () => void;
+  onRemove: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 bg-muted p-6 text-center [animation:banner-in_200ms_ease] motion-reduce:[animation:none]">
+      <span className="flex size-14 flex-none items-center justify-center rounded-full border border-border bg-card text-muted-foreground">
+        <SquareTerminal size={22} strokeWidth={1.5} />
+      </span>
+      <div className="flex max-w-[300px] flex-col gap-1.5">
+        <p className="m-0 text-[13px] font-semibold text-foreground">{t('pane.ended.title')}</p>
+        <p className="m-0 text-[12px] leading-normal text-muted-foreground">{t('pane.ended.hint')}</p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button type="button" size="sm" onClick={onNewSession}>
+          <RotateCcw size={14} />
+          {t('pane.ended.newSession')}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onRemove}>
+          <Plus size={14} className="rotate-45" />
+          {t('session.action.remove')}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -7,9 +7,11 @@ import {
   type ReactNode,
 } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
+import { Settings as SettingsIcon, Sparkles, SquareTerminal } from 'lucide-react';
 import {
   APP_DIR_NAME,
   type AdapterInfo,
+  type AppSettings,
   type ProjectInfo,
   type SessionInfo,
   type WorkspaceInfo,
@@ -20,13 +22,12 @@ import { useI18n } from '../i18n/I18nProvider';
 import { LOCALES } from '../i18n/translations';
 import { useLocaleFade } from '../i18n/useLocaleFade';
 import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from './ui/combobox';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from './ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,11 +43,13 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collap
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
 import { Label } from './ui/label';
 import {
   Sidebar as SidebarRoot,
@@ -72,8 +75,9 @@ import { FolderOpenIcon, type FolderOpenIconHandle } from './ui/folder-open';
 import { RefreshCwIcon, type RefreshCwIconHandle } from './ui/refresh-cw';
 import { XIcon, type XIconHandle } from './ui/x';
 import { Lamp } from './Lamp';
+import { SettingsPanel } from './SettingsPanel';
 import { generateRandomName } from '../lib/random-name';
-import { cn } from '../lib/utils';
+import { cn, ignoreComboboxOutsideInteraction } from '../lib/utils';
 
 const LAST_REPO_STORAGE_KEY = `${APP_DIR_NAME}.lastRepoPath`;
 /** "Don't ask again" from the naming dialog — once set, every new session
@@ -81,15 +85,18 @@ const LAST_REPO_STORAGE_KEY = `${APP_DIR_NAME}.lastRepoPath`;
 const AUTO_NAME_STORAGE_KEY = `${APP_DIR_NAME}.autoNameSessions`;
 
 const fieldClass = 'flex items-center gap-1.5';
+/** Passed to `ui/input`'s `Input` — overrides its default `h-8`/`rounded-lg`/
+ * `bg-transparent` (twMerge resolves the conflicts) down to this file's
+ * denser look. `dark:bg-muted`/`dark:border-border` are repeated explicitly
+ * (not just relying on the plain, unprefixed classes) because `Input` ships
+ * its own `dark:bg-input/30`, and without an equally-specific `dark:`
+ * override here that would win over the plain `bg-muted` in dark mode. */
 const fieldInputClass =
-  'w-full min-w-0 flex-1 rounded-sm border border-border bg-muted px-[9px] py-[7px] text-[12.5px] text-foreground placeholder:text-dim disabled:cursor-not-allowed disabled:opacity-[0.55]';
+  'h-auto w-full min-w-0 flex-1 rounded-sm border border-border bg-muted px-[9px] py-[7px] text-[12.5px] text-foreground placeholder:text-dim disabled:cursor-not-allowed disabled:opacity-[0.55] dark:border-border dark:bg-muted';
 const fieldBrowseBtnClass =
   'flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border border-border bg-muted text-muted-foreground transition-colors duration-[120ms] ease hover:bg-card hover:text-foreground dark:hover:bg-card dark:bg-muted';
 const navItemBase =
   'flex w-full cursor-pointer items-center gap-2 rounded-sm border border-transparent bg-transparent px-2 py-[7px] text-left text-[13px] font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-40 enabled:hover:bg-sidebar-accent';
-const navItemSelected = 'border-dim bg-sidebar-accent';
-const navItemPrimary =
-  'border-primary bg-primary text-primary-foreground enabled:hover:border-[#f4f4f5] enabled:hover:bg-[#f4f4f5] disabled:opacity-40';
 const navItemLabelClass = 'min-w-0 flex-1 truncate';
 const rowXBase =
   'cursor-pointer rounded-[4px] border-0 bg-transparent px-[5px] py-0.5 text-[15px] leading-none text-muted-foreground hover:bg-border hover:text-foreground dark:hover:bg-border';
@@ -105,8 +112,11 @@ const hintClass = 'mx-1 mt-1 text-[11.5px] leading-[1.45] text-muted-foreground'
  * heavier than the chrome around it (nav labels, badges, hints) so the
  * thing you'd actually click is what draws the eye first. */
 const sessionTitleClass = 'min-w-0 flex-1 truncate text-[13px] font-medium text-foreground';
+/** `focus-visible:ring-0` cancels `Input`'s own focus ring — this field is
+ * already always mid-edit when mounted (border-dim, unconditional), so an
+ * added ring on top would be redundant chrome rather than useful signal. */
 const renameInputClass =
-  'min-w-0 flex-1 rounded-sm border border-dim bg-card px-1.5 py-0.5 text-[13px] font-medium text-foreground outline-none';
+  'h-auto min-w-0 flex-1 rounded-sm border border-dim bg-card px-1.5 py-0.5 text-[13px] font-medium text-foreground outline-none focus-visible:ring-0 dark:bg-card';
 const workspaceBadgeClass =
   'flex-none rounded-[4px] bg-card px-1 py-px font-mono text-[10px] text-muted-foreground';
 const i18nFadeClass = 'motion-reduce:[animation:none] [animation:i18n-fade-in_160ms_ease]';
@@ -115,6 +125,50 @@ const chevronClass = (collapsed: boolean) =>
     'size-3.5 flex-none transition-[transform,color] duration-150 ease',
     collapsed ? '-rotate-180 text-dim' : '-rotate-90 text-foreground',
   );
+const dialogErrorBannerClass =
+  'm-0 block break-words rounded-sm border border-destructive/40 bg-destructive/10 px-[9px] py-[7px] text-xs leading-[1.45] font-medium text-destructive';
+/** "Add project" reads as the plain/secondary, setup-y action; "New
+ * workspace" reads as the primary, everyday one — same distinction as the
+ * two nav buttons that open them, just carried into the dialog header. */
+const dialogIconBadgeSecondaryClass =
+  'flex size-8 flex-none items-center justify-center rounded-md border border-border bg-muted text-muted-foreground';
+const dialogIconBadgePrimaryClass =
+  'flex size-8 flex-none items-center justify-center rounded-md border border-primary bg-primary text-primary-foreground';
+/** Uppercase caption above a single field ("Branch name", "Base branch",
+ * "Agent") — paired with `Label` for the styling the mockup's `.field-label`
+ * calls for, which is dimmer/smaller than `Label`'s own default. */
+const fieldLabelClass = 'text-[11px] font-semibold uppercase tracking-[0.03em] text-dim';
+const projectRadioCardClass = (selected: boolean) =>
+  cn(
+    'flex min-w-0 w-full cursor-pointer items-center gap-2.5 rounded-md border bg-muted px-2.5 py-2 text-left transition-colors duration-[120ms] ease',
+    selected ? 'border-dim bg-card' : 'border-border hover:border-dim',
+  );
+const radioDotClass = (selected: boolean) =>
+  cn(
+    'flex size-[15px] flex-none items-center justify-center rounded-full border',
+    selected ? 'border-foreground' : 'border-dim',
+  );
+
+/** Numbered section heading for the two-step "New workspace" dialog — a
+ * small circular badge + uppercase caption, matching the approved mockup
+ * (`prototypes/mockups/1-dialog-project-first.html`). */
+function StepLabel({ num, children }: { num: number; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-dim">
+      <span className="flex size-[15px] flex-none items-center justify-center rounded-full border border-dim text-[9px] font-bold text-muted-foreground">
+        {num}
+      </span>
+      {children}
+    </span>
+  );
+}
+
+/** Icon per known adapter for the "Agent" picker — falls back to a generic
+ * terminal glyph for any adapter not explicitly mapped (Codex, Gemini,
+ * Aider, ... whenever they land), so the picker never renders icon-less. */
+function adapterIcon(adapterId: string) {
+  return adapterId === 'claude-code' ? Sparkles : SquareTerminal;
+}
 
 /** Default new-branch suggestion — `feat/<random-name>`, same
  * adjective-noun generator as session naming, so a new workspace never
@@ -129,8 +183,23 @@ function defaultBranchName(): string {
 const ERROR_TRANSLATION_KEYS: Record<string, string> = {
   branch_checked_out_here: 'workspace.error.branchCheckedOutHere',
   branch_checked_out_elsewhere: 'workspace.error.branchCheckedOutElsewhere',
+  base_branch_not_found: 'workspace.error.baseBranchNotFound',
   drop_file_too_large: 'pane.dropFile.tooLarge',
 };
+
+/** Last-resort tidy-up for a daemon error with no dedicated translated
+ * message (`code` not in `ERROR_TRANSLATION_KEYS`). Node's `execFile` wraps
+ * shell-outs as `Command failed: <full command>\n<stderr>` — the command
+ * (absolute binary paths, internal flags) is noise, so surface just the
+ * stderr, or from the first `fatal:`/`error:` marker; falls back to the
+ * original text when it's not that shape. */
+function cleanDaemonError(message: string): string {
+  const afterNewline = message.match(/\n([\s\S]+)$/);
+  if (message.startsWith('Command failed:') && afterNewline) return afterNewline[1].trim();
+  const marker = message.match(/\b(?:fatal|error):\s.+/i);
+  if (marker) return marker[0].trim();
+  return message.trim();
+}
 
 /** Splits a `{{placeholder}}` template into text/bold-value nodes instead of
  * flattening it into one plain string — `vars`' values (a branch name, a
@@ -212,11 +281,15 @@ interface Props {
   /** Local branches of the currently-typed repo path, for the base-branch
    * datalist — refreshed as the user edits/browses to a repo. */
   branches: string[];
+  settings: AppSettings;
   onSelect(sessionId: string): void;
   onCreateWorkspace(opts: CreateWorkspaceOpts): Promise<CreateWorkspaceResult>;
   /** Adds a session to an existing workspace — a workspace can have any
    * number of these running at once. */
   onCreateSession(cwd: string, adapterId: string, name?: string): void;
+  /** Kills a still-running session's process (same as the pane header's
+   * "Kill session"); the session then becomes `exited`. */
+  onKillSession(sessionId: string): void;
   onRemoveSession(sessionId: string): void;
   /** Claude Code and plain shell sessions only — see `App.tsx`'s
    * `renameSession` for how each adapter's rename is actually injected. */
@@ -227,6 +300,7 @@ interface Props {
   onInitRepo(repoPath: string): void;
   onAddProject(repoPath: string): void;
   onRemoveProject(projectId: string): void;
+  onUpdateSettings(patch: Partial<AppSettings>): void;
 }
 
 const CONN_LABEL_KEY: Record<ConnState, string> = {
@@ -250,6 +324,8 @@ export function Sidebar(props: Props) {
     lastErrorCode,
     lastErrorParams,
     branches,
+    settings,
+    onUpdateSettings,
   } = props;
   const { locale, setLocale, t } = useI18n();
 
@@ -259,9 +335,11 @@ export function Sidebar(props: Props) {
   const errorTranslationKey = lastErrorCode ? ERROR_TRANSLATION_KEYS[lastErrorCode] : undefined;
   const errorContent = errorTranslationKey
     ? renderRichMessage(t(errorTranslationKey), lastErrorParams)
-    : lastError;
+    : lastError
+      ? cleanDaemonError(lastError)
+      : lastError;
 
-  const [formOpen, setFormOpen] = useState(false);
+  const [newWorkspaceDialogOpen, setNewWorkspaceDialogOpen] = useState(false);
   const [repoPath, setRepoPath] = useState(() => localStorage.getItem(LAST_REPO_STORAGE_KEY) ?? '');
   const [branch, setBranch] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
@@ -272,7 +350,19 @@ export function Sidebar(props: Props) {
    * locked into creating a child of this workspace: base branch can't be
    * retargeted away from it. */
   const [branchOffParent, setBranchOffParent] = useState<WorkspaceInfo | null>(null);
-  const [projectFormOpen, setProjectFormOpen] = useState(false);
+  /** Toggles the "add a new project" mini-form embedded inside step 1, in
+   * place of the project radio list. */
+  const [wsComposeOpen, setWsComposeOpen] = useState(false);
+  const [wsNewProjectPath, setWsNewProjectPath] = useState('');
+  /** Ids of `props.projects` captured the instant the embedded compose form
+   * is submitted — a project with an id NOT in this set is the one that was
+   * just added, so it gets auto-selected once `props.projects` updates (see
+   * the effect below `openFormForProject`). Matched by id, not by path
+   * string, since the daemon resolves the typed/browsed path with
+   * `fs.realpathSync` and the two can differ (e.g. `/tmp` -> `/private/tmp`
+   * on macOS). */
+  const [wsComposeSnapshotIds, setWsComposeSnapshotIds] = useState<Set<string> | null>(null);
+  const [addProjectDialogOpen, setAddProjectDialogOpen] = useState(false);
   const [newProjectPath, setNewProjectPath] = useState('');
   /** Which project headers and which parent workspaces (by id) currently
    * have their subtree hidden — ephemeral, not persisted across reloads. */
@@ -286,6 +376,7 @@ export function Sidebar(props: Props) {
    * running in it and deletes the worktree from disk, so the × button opens
    * this dialog instead of calling onRemoveWorkspace directly. */
   const [confirmRemoveWorkspace, setConfirmRemoveWorkspace] = useState<WorkspaceInfo | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /** Session id currently showing the inline rename `<input>` in place of
    * its title — Claude Code sessions only, see `Props.onRenameSession`. */
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -307,9 +398,10 @@ export function Sidebar(props: Props) {
   const newWorkspacePlusRef = useRef<PlusIconHandle>(null);
   const addProjectFolderRef = useRef<FolderPlusIconHandle>(null);
   const branchShuffleRef = useRef<RefreshCwIconHandle>(null);
+  const wsAddProjectLinkIconRef = useRef<PlusIconHandle>(null);
   const namingShuffleRef = useRef<RefreshCwIconHandle>(null);
-  const browseRepoFolderRef = useRef<FolderOpenIconHandle>(null);
   const browseProjectFolderRef = useRef<FolderOpenIconHandle>(null);
+  const browseWsComposeFolderRef = useRef<FolderOpenIconHandle>(null);
 
   useEffect(() => {
     if (pendingCreate) namingInputRef.current?.select();
@@ -361,55 +453,108 @@ export function Sidebar(props: Props) {
   const branchInUse =
     branch.trim() !== '' &&
     workspaces.some((w) => w.repoPath === repoPath.trim() && w.branch === branch.trim());
-  /** Typing a name with no existing match is the *expected* path here (this
-   * is a new-branch field, not a picker restricted to what already exists)
-   * — `branchInUse`/`baseBranch` are the fields where an unmatched name is
-   * actually wrong. Appending it as a synthetic item makes the combobox's
-   * own "no results" state never fire for it; it shows up as a normal,
-   * selectable row instead (see `ComboboxList`'s render below), just
-   * visually marked as new rather than looking like a dead end. */
-  const trimmedBranch = branch.trim();
-  const branchIsNew = trimmedBranch !== '' && !branches.includes(trimmedBranch);
-  const branchComboboxItems = branchIsNew ? [...branches, trimmedBranch] : branches;
+
+  // The repo's real branches for the base-branch `Select`, plus the current
+  // `baseBranch` if it isn't among them — covers the branch-off case (base
+  // locked to a parent workspace's branch, which may not be in the fetched
+  // list) and any value carried over before `branches` refetches, so the
+  // trigger always has a matching option to render.
+  const trimmedBaseBranch = baseBranch.trim();
+  const baseBranchOptions =
+    trimmedBaseBranch !== '' && !branches.includes(trimmedBaseBranch)
+      ? [trimmedBaseBranch, ...branches]
+      : branches;
 
   const notTauriHintRef = useLocaleFade<HTMLParagraphElement>();
   const languageLabelRef = useLocaleFade<HTMLSpanElement>();
   const statusLabelRef = useLocaleFade<HTMLSpanElement>();
   const statusPortRef = useLocaleFade<HTMLSpanElement>();
 
-  // Debounced base-branch lookup as the user types/browses to a repo path.
+  // Debounced base-branch lookup as the selected project changes. The
+  // debounce is no longer strictly needed now that `repoPath` is set by a
+  // discrete selection instead of free typing, but it's harmless to keep —
+  // smaller diff, same behavior as before.
   useEffect(() => {
-    if (!formOpen || !repoPath.trim()) return;
+    if (!newWorkspaceDialogOpen || !repoPath.trim()) return;
     const timer = setTimeout(() => props.onFetchBranches(repoPath.trim()), 400);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formOpen, repoPath]);
+  }, [newWorkspaceDialogOpen, repoPath]);
 
-  const browseRepoPath = async () => {
-    const picked = await open({ directory: true, multiple: false });
-    if (typeof picked === 'string') setRepoPath(picked);
+  /** Auto-selects the project the embedded "add new project" compose form
+   * (inside the New Workspace dialog's step 1) just created, once it shows
+   * up in `props.projects` — matched by id against the snapshot taken at
+   * submit time, since the daemon may resolve the path differently than
+   * what was typed/browsed (e.g. symlink resolution). */
+  useEffect(() => {
+    if (!wsComposeSnapshotIds) return;
+    const added = projects.find((p) => !wsComposeSnapshotIds.has(p.id));
+    if (!added) return;
+    setRepoPath(added.repoPath);
+    setWsComposeOpen(false);
+    setWsComposeSnapshotIds(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projects, wsComposeSnapshotIds]);
+
+  /** Opens the "New workspace" dialog from the generic top-level button —
+   * the only entry point where the target project isn't already known.
+   * Pre-selects the single project if there's exactly one, or the
+   * last-used repo path if it's still a registered project, otherwise
+   * leaves step 1's picker for the user to choose. */
+  const openNewWorkspaceDialog = () => {
+    setBranchOffParent(null);
+    setWsComposeOpen(projects.length === 0);
+    setBranch(defaultBranchName());
+    // Seed the base branch from the global default-base-branch setting (if
+    // configured) rather than always the empty "current branch" state, so
+    // the form reflects what's set in Settings > Git.
+    setBaseBranch(settings.git.defaultBaseBranch ?? '');
+    const lastPath = localStorage.getItem(LAST_REPO_STORAGE_KEY) ?? '';
+    if (projects.length === 1) {
+      setRepoPath(projects[0].repoPath);
+    } else if (projects.some((p) => p.repoPath === lastPath)) {
+      setRepoPath(lastPath);
+    } else {
+      setRepoPath('');
+    }
+    setNewWorkspaceDialogOpen(true);
   };
 
-  /** Opens the create-workspace form pre-filled to branch off an existing
+  /** Cancel/backdrop-close/Escape for the New Workspace dialog — mirrors
+   * the old inline form's Cancel button: only `branchOffParent` is cleared,
+   * `repoPath`/`branch`/`baseBranch`/`adapterId` deliberately survive so a
+   * follow-up open resumes where the user left off. */
+  const closeNewWorkspaceDialog = () => {
+    setNewWorkspaceDialogOpen(false);
+    setBranchOffParent(null);
+    setWsComposeOpen(false);
+    setWsComposeSnapshotIds(null);
+  };
+
+  /** Opens the create-workspace dialog pre-filled to branch off an existing
    * workspace: same repo, base branch = that workspace's own branch — a
-   * "child worktree" one click away instead of retyping the repo path and
+   * "child worktree" one click away instead of re-picking the project and
    * manually picking a base branch. */
   const branchOffWorkspace = (ws: WorkspaceInfo) => {
     setRepoPath(ws.repoPath);
     setBaseBranch(ws.branch);
     setBranch(defaultBranchName());
     setBranchOffParent(ws);
-    setFormOpen(true);
+    setWsComposeOpen(false);
+    setNewWorkspaceDialogOpen(true);
   };
 
-  /** Opens the create-workspace form pre-filled with a project's repo path
-   * — the "+" on a project header, no base-branch lock. */
+  /** Opens the create-workspace dialog pre-filled with a project's repo
+   * path — the "+" on a project header. Step 1's picker still shows with
+   * that project pre-selected, so the choice stays visible (and switchable)
+   * rather than silently locked. */
   const openFormForProject = (path: string) => {
     setRepoPath(path);
     setBranch(defaultBranchName());
-    setBaseBranch('');
+    setBaseBranch(settings.git.defaultBaseBranch ?? '');
     setBranchOffParent(null);
-    setFormOpen(true);
+    setWsComposeOpen(false);
+    setNewWorkspaceDialogOpen(true);
   };
 
   const finishCreateWorkspace = async (opts: Omit<CreateWorkspaceOpts, 'name'>, name: string) => {
@@ -417,7 +562,7 @@ export function Sidebar(props: Props) {
     const result = await props.onCreateWorkspace({ ...opts, name });
     setSubmitting(false);
     // Only clear/close on success — on failure (e.g. not_a_repo, or the
-    // daemon rejecting the path for some other reason) the form stays open
+    // daemon rejecting the path for some other reason) the dialog stays open
     // with the entered values so the error is visible and fixable, instead
     // of silently closing and looking like nothing happened.
     if (result.ok) {
@@ -425,7 +570,7 @@ export function Sidebar(props: Props) {
       setBranch('');
       setBaseBranch('');
       setBranchOffParent(null);
-      setFormOpen(false);
+      setNewWorkspaceDialogOpen(false);
     }
   };
 
@@ -455,12 +600,31 @@ export function Sidebar(props: Props) {
     if (!trimmed) return;
     props.onAddProject(trimmed);
     setNewProjectPath('');
-    setProjectFormOpen(false);
+    setAddProjectDialogOpen(false);
   };
 
   const browseNewProjectPath = async () => {
     const picked = await open({ directory: true, multiple: false });
     if (typeof picked === 'string') setNewProjectPath(picked);
+  };
+
+  /** The "+ Add new project" mini-form embedded in step 1 of the New
+   * Workspace dialog — unlike `submitAddProject` it doesn't close a dialog
+   * (the parent New Workspace dialog stays open), it snapshots the current
+   * project ids so the effect above can detect and auto-select the newly
+   * added project once `props.projects` updates. */
+  const submitWsCompose = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = wsNewProjectPath.trim();
+    if (!trimmed) return;
+    setWsComposeSnapshotIds(new Set(projects.map((p) => p.id)));
+    props.onAddProject(trimmed);
+    setWsNewProjectPath('');
+  };
+
+  const browseWsComposePath = async () => {
+    const picked = await open({ directory: true, multiple: false });
+    if (typeof picked === 'string') setWsNewProjectPath(picked);
   };
 
   const startRename = (session: SessionInfo) => {
@@ -728,7 +892,7 @@ export function Sidebar(props: Props) {
                     >
                       <Lamp status={session.status === 'running' ? 'running' : 'exited'} />
                       {isRenaming ? (
-                        <input
+                        <Input
                           ref={renameInputRef}
                           className={renameInputClass}
                           value={renameValue}
@@ -755,16 +919,21 @@ export function Sidebar(props: Props) {
                           <PencilIcon className="size-3" />
                         </Button>
                       ) : null}
-                      {!isRenaming && session.status !== 'running' ? (
+                      {!isRenaming ? (
                         <Button
                           type="button"
                           variant="ghost"
                           size="xs"
                           className={rowXClass(sessionSelected)}
-                          title={t('session.action.remove')}
+                          title={
+                            session.status === 'running'
+                              ? t('session.action.kill')
+                              : t('session.action.remove')
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
-                            props.onRemoveSession(session.id);
+                            if (session.status === 'running') props.onKillSession(session.id);
+                            else props.onRemoveSession(session.id);
                           }}
                           onMouseEnter={() => removeSessionIconHandle?.startAnimation()}
                           onMouseLeave={() => removeSessionIconHandle?.stopAnimation()}
@@ -780,17 +949,18 @@ export function Sidebar(props: Props) {
                 {pickerOpen ? (
                   <div className="flex flex-wrap items-center gap-1">
                     {availableAdapters.map((a) => (
-                      <button
+                      <Button
                         key={a.id}
                         type="button"
-                        className={cn(navItemBase, 'w-auto px-2 py-[3px] text-xs')}
+                        variant="ghost"
+                        size="xs"
                         onClick={() => {
                           triggerCreateSession(ws.worktreePath, a.id);
                           setNewSessionPickerFor(null);
                         }}
                       >
-                        <span className={navItemLabelClass}>{a.label}</span>
-                      </button>
+                        {a.label}
+                      </Button>
                     ))}
                     <Button
                       type="button"
@@ -857,13 +1027,7 @@ export function Sidebar(props: Props) {
               <SidebarMenuItem>
                 <SidebarMenuButton
                   className={navItemBase}
-                  onClick={() => {
-                    setBranchOffParent(null);
-                    setFormOpen((v) => {
-                      if (!v) setBranch(defaultBranchName());
-                      return !v;
-                    });
-                  }}
+                  onClick={openNewWorkspaceDialog}
                   onMouseEnter={() => newWorkspacePlusRef.current?.startAnimation()}
                   onMouseLeave={() => newWorkspacePlusRef.current?.stopAnimation()}
                 >
@@ -874,7 +1038,7 @@ export function Sidebar(props: Props) {
               <SidebarMenuItem>
                 <SidebarMenuButton
                   className={navItemBase}
-                  onClick={() => setProjectFormOpen((v) => !v)}
+                  onClick={() => setAddProjectDialogOpen(true)}
                   onMouseEnter={() => addProjectFolderRef.current?.startAnimation()}
                   onMouseLeave={() => addProjectFolderRef.current?.stopAnimation()}
                 >
@@ -883,230 +1047,6 @@ export function Sidebar(props: Props) {
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
-
-            {formOpen ? (
-              <form
-                className="mt-1.5 mb-2.5 flex flex-col gap-1.5 rounded-md border border-border bg-muted p-2"
-                onSubmit={submitCreate}
-              >
-                {branchOffParent ? (
-                  <p className={cn(hintClass, 'mx-0 mt-0 mb-0.5 rounded-sm border border-border bg-card px-2 py-1.5')}>
-                    {t('workspace.form.branchingFrom', { branch: branchOffParent.branch })}
-                  </p>
-                ) : null}
-                <div className={fieldClass}>
-                  <input
-                    className={cn(fieldInputClass, 'font-mono')}
-                    value={repoPath}
-                    onChange={(e) => setRepoPath(e.target.value)}
-                    placeholder={t('workspace.form.repoPath.placeholder')}
-                    aria-label={t('workspace.form.repoPath.label')}
-                    spellCheck={false}
-                  />
-                  {isTauri ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      className={fieldBrowseBtnClass}
-                      title={t('workspace.form.browse')}
-                      onClick={browseRepoPath}
-                      onMouseEnter={() => browseRepoFolderRef.current?.startAnimation()}
-                      onMouseLeave={() => browseRepoFolderRef.current?.stopAnimation()}
-                    >
-                      <FolderOpenIcon ref={browseRepoFolderRef} size={14} />
-                    </Button>
-                  ) : null}
-                </div>
-                <div className={fieldClass}>
-                  <Combobox
-                    items={branchComboboxItems}
-                    inputValue={branch}
-                    onInputValueChange={setBranch}
-                    value={branch}
-                    onValueChange={(v) => setBranch(v ?? '')}
-                  >
-                    <ComboboxInput
-                      placeholder={t('workspace.form.branch.placeholder')}
-                      aria-label={t('workspace.form.branch.label')}
-                    />
-                    <ComboboxContent>
-                      <ComboboxEmpty>{t('workspace.form.branch.noMatches')}</ComboboxEmpty>
-                      <ComboboxList>
-                        {(item: string) => {
-                          if (item !== trimmedBranch || !branchIsNew) {
-                            return (
-                              <ComboboxItem key={item} value={item}>
-                                {item}
-                              </ComboboxItem>
-                            );
-                          }
-                          // Plain closure var, not `useRef` — this render
-                          // prop runs per list item, so a hook here would
-                          // break the rules of hooks.
-                          let createBranchIconHandle: PlusIconHandle | null = null;
-                          return (
-                            <ComboboxItem
-                              key={item}
-                              value={item}
-                              className="text-foreground"
-                              onMouseEnter={() => createBranchIconHandle?.startAnimation()}
-                              onMouseLeave={() => createBranchIconHandle?.stopAnimation()}
-                            >
-                              <PlusIcon
-                                ref={(handle) => {
-                                  createBranchIconHandle = handle;
-                                }}
-                                size={14}
-                                className="flex-none opacity-70"
-                              />
-                              <span className="truncate">
-                                {t('workspace.form.branch.createNew', { branch: item })}
-                              </span>
-                            </ComboboxItem>
-                          );
-                        }}
-                      </ComboboxList>
-                    </ComboboxContent>
-                  </Combobox>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    className={fieldBrowseBtnClass}
-                    title={t('session.naming.shuffle')}
-                    onClick={() => setBranch(defaultBranchName())}
-                    onMouseEnter={() => branchShuffleRef.current?.startAnimation()}
-                    onMouseLeave={() => branchShuffleRef.current?.stopAnimation()}
-                  >
-                    <RefreshCwIcon ref={branchShuffleRef} size={13} />
-                  </Button>
-                </div>
-                {branchInUse ? <p className={hintClass}>{t('workspace.form.branchInUse')}</p> : null}
-                <div className={fieldClass}>
-                  <Combobox
-                    items={branches}
-                    inputValue={baseBranch}
-                    onInputValueChange={setBaseBranch}
-                    value={baseBranch}
-                    onValueChange={(v) => setBaseBranch(v ?? '')}
-                    disabled={branchOffParent !== null}
-                  >
-                    <ComboboxInput
-                      placeholder={t('workspace.form.baseBranch.placeholder')}
-                      aria-label={t('workspace.form.baseBranch.label')}
-                    />
-                    <ComboboxContent>
-                      <ComboboxEmpty>{t('workspace.form.branch.noMatches')}</ComboboxEmpty>
-                      <ComboboxList>
-                        {(item: string) => <ComboboxItem key={item} value={item}>{item}</ComboboxItem>}
-                      </ComboboxList>
-                    </ComboboxContent>
-                  </Combobox>
-                </div>
-                {branchOffParent ? (
-                  <p className={hintClass}>{t('workspace.form.baseBranchLocked')}</p>
-                ) : null}
-
-                <div className="flex flex-col gap-1">
-                  {adapters.map((adapter) => (
-                    <button
-                      key={adapter.id}
-                      type="button"
-                      className={cn(navItemBase, adapter.id === adapterId && navItemSelected)}
-                      disabled={!adapter.available}
-                      title={adapter.label}
-                      onClick={() => setAdapterId(adapter.id)}
-                    >
-                      <span className={navItemLabelClass}>{adapter.label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {lastErrorCode === 'not_a_repo' ? (
-                  <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-card p-2">
-                    <p className="m-0 text-xs text-muted-foreground">{t('workspace.form.notARepo')}</p>
-                    <button
-                      type="button"
-                      className={cn(navItemBase, navItemPrimary, 'w-auto justify-center')}
-                      onClick={() => props.onInitRepo(repoPath.trim())}
-                    >
-                      <span className={navItemLabelClass}>{t('workspace.form.initRepo')}</span>
-                    </button>
-                  </div>
-                ) : null}
-
-                <div className="mt-0.5 flex gap-1.5">
-                  <button
-                    type="button"
-                    className={cn(navItemBase, 'w-auto flex-1 justify-center')}
-                    onClick={() => {
-                      setFormOpen(false);
-                      setBranchOffParent(null);
-                    }}
-                  >
-                    <span className={navItemLabelClass}>{t('workspace.form.cancel')}</span>
-                  </button>
-                  <button
-                    type="submit"
-                    className={cn(navItemBase, navItemPrimary, 'w-auto flex-1 justify-center')}
-                    disabled={!repoPath.trim() || !branch.trim() || !adapterId || branchInUse || submitting}
-                  >
-                    <span className={navItemLabelClass}>
-                      {submitting ? t('workspace.form.submitting') : t('workspace.form.submit')}
-                    </span>
-                  </button>
-                </div>
-              </form>
-            ) : null}
-
-            {projectFormOpen ? (
-              <form
-                className="mt-1.5 mb-2.5 flex flex-col gap-1.5 rounded-md border border-border bg-muted p-2"
-                onSubmit={submitAddProject}
-              >
-                <div className={fieldClass}>
-                  <input
-                    className={cn(fieldInputClass, 'font-mono')}
-                    value={newProjectPath}
-                    onChange={(e) => setNewProjectPath(e.target.value)}
-                    placeholder={t('workspace.form.repoPath.placeholder')}
-                    aria-label={t('workspace.form.repoPath.label')}
-                    spellCheck={false}
-                  />
-                  {isTauri ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      className={fieldBrowseBtnClass}
-                      title={t('workspace.form.browse')}
-                      onClick={browseNewProjectPath}
-                      onMouseEnter={() => browseProjectFolderRef.current?.startAnimation()}
-                      onMouseLeave={() => browseProjectFolderRef.current?.stopAnimation()}
-                    >
-                      <FolderOpenIcon ref={browseProjectFolderRef} size={14} />
-                    </Button>
-                  ) : null}
-                </div>
-                <div className="mt-0.5 flex gap-1.5">
-                  <button
-                    type="button"
-                    className={cn(navItemBase, 'w-auto flex-1 justify-center')}
-                    onClick={() => setProjectFormOpen(false)}
-                  >
-                    <span className={navItemLabelClass}>{t('workspace.form.cancel')}</span>
-                  </button>
-                  <button
-                    type="submit"
-                    className={cn(navItemBase, navItemPrimary, 'w-auto flex-1 justify-center')}
-                    disabled={!newProjectPath.trim()}
-                  >
-                    <span className={navItemLabelClass}>{t('workspace.project.submit')}</span>
-                  </button>
-                </div>
-              </form>
-            ) : null}
 
             <SidebarSeparator className="my-2" />
             <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
@@ -1228,6 +1168,16 @@ export function Sidebar(props: Props) {
             </p>
           ) : null}
 
+          <Button
+            type="button"
+            variant="ghost"
+            className="w-full justify-start gap-2"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingsIcon size={14} className="flex-none opacity-75" />
+            {t('settings.trigger')}
+          </Button>
+
           <div className="flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground">
             <span className="flex flex-none">
               <EarthIcon size={14} className="opacity-75" />
@@ -1275,6 +1225,380 @@ export function Sidebar(props: Props) {
         </SidebarFooter>
         <SidebarRail />
       </SidebarRoot>
+
+      <SettingsPanel
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        settings={settings}
+        adapters={adapters}
+        isTauri={isTauri}
+        onUpdateSettings={onUpdateSettings}
+      />
+
+      <Dialog open={addProjectDialogOpen} onOpenChange={setAddProjectDialogOpen}>
+        <DialogContent className="sm:max-w-md" onOpenAutoFocus={(e) => e.preventDefault()}>
+          <DialogHeader>
+            <div className="flex items-start gap-3">
+              <span className={dialogIconBadgeSecondaryClass}>
+                <FolderPlusIcon size={15} />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
+                <DialogTitle>{t('workspace.project.add')}</DialogTitle>
+                <DialogDescription>{t('workspace.project.dialog.subtitle')}</DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {lastError && lastErrorCode !== 'not_a_repo' ? (
+            <p className={dialogErrorBannerClass}>{errorContent}</p>
+          ) : null}
+
+          <form className="flex flex-col gap-3" onSubmit={submitAddProject}>
+            <div className={fieldClass}>
+              <Input
+                className={cn(fieldInputClass, 'font-mono')}
+                value={newProjectPath}
+                onChange={(e) => setNewProjectPath(e.target.value)}
+                placeholder={t('workspace.form.repoPath.placeholder')}
+                aria-label={t('workspace.form.repoPath.label')}
+                spellCheck={false}
+              />
+              {isTauri ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  className={fieldBrowseBtnClass}
+                  title={t('workspace.form.browse')}
+                  onClick={browseNewProjectPath}
+                  onMouseEnter={() => browseProjectFolderRef.current?.startAnimation()}
+                  onMouseLeave={() => browseProjectFolderRef.current?.stopAnimation()}
+                >
+                  <FolderOpenIcon ref={browseProjectFolderRef} size={14} />
+                </Button>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                className="flex-1 sm:flex-none"
+                onClick={() => setAddProjectDialogOpen(false)}
+              >
+                {t('workspace.form.cancel')}
+              </Button>
+              <Button type="submit" className="flex-1 sm:flex-none" disabled={!newProjectPath.trim()}>
+                {t('workspace.project.submit')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={newWorkspaceDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) closeNewWorkspaceDialog();
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-md"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onInteractOutside={ignoreComboboxOutsideInteraction}
+        >
+          <DialogHeader>
+            <div className="flex items-start gap-3">
+              <span className={dialogIconBadgePrimaryClass}>
+                <GitBranchIcon size={15} />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
+                <DialogTitle>{t('workspace.new.action')}</DialogTitle>
+                <DialogDescription>{t('workspace.new.dialog.subtitle')}</DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {lastError && lastErrorCode !== 'not_a_repo' ? (
+            <p className={dialogErrorBannerClass}>{errorContent}</p>
+          ) : null}
+
+          {/* Deliberately NOT a shared scrolling wrapper around step 2 — the
+           * base-branch Select's floating popup is portaled outside this
+           * tree, and nesting it inside a scrollable ancestor risks the
+           * popup's position going stale relative to that scroll container.
+           * Only the project list (the one part that can genuinely grow long)
+           * gets its own bounded, scrollable box below.
+           *
+           * `min-w-0` here is load-bearing, not decorative: `DialogContent`
+           * is `display: grid`, and a grid item defaults to `min-width:
+           * auto` same as a flex item — an unbreakable string anywhere deep
+           * inside (a long repo path, say) can force THIS whole grid item
+           * wider than the dialog's own `max-w-md`, and every flex-col
+           * sibling below (project rows, the base-branch combobox, the
+           * adapter picker) stretches to match that now-too-wide box. */}
+          <div className="flex min-w-0 flex-col gap-4">
+            {/* Step 1 — choose a project. Shown for every entry point EXCEPT
+              * "branch off an existing workspace" (`branchOffParent`), where
+              * the project is implied by the parent and re-picking it would
+              * be meaningless. With a single project it renders as one
+              * pre-selected card, so the user always sees which project the
+              * workspace lands in. `min-w-0` here (and on the scroll box and
+              * every card) is load-bearing: `DialogContent` is `display:
+              * grid`, whose items default to `min-width: auto`, so a long
+              * unbreakable repo path could otherwise force this whole column
+              * wider than the dialog's `max-w-md` and drag every field with
+              * it. */}
+            {branchOffParent === null ? (
+              <div className="flex min-w-0 flex-col gap-2">
+                <StepLabel num={1}>{t('workspace.form.step.chooseProject')}</StepLabel>
+                {wsComposeOpen ? (
+                  <form
+                    className="flex min-w-0 flex-col gap-2.5 rounded-md border border-dashed border-border bg-muted/40 p-2.5"
+                    onSubmit={submitWsCompose}
+                  >
+                    {projects.length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-auto self-start gap-1 p-0 text-[11.5px] text-muted-foreground hover:bg-transparent hover:text-foreground"
+                        onClick={() => setWsComposeOpen(false)}
+                      >
+                        <ChevronLeftIcon size={12} />
+                        {t('workspace.form.backToProjects')}
+                      </Button>
+                    ) : null}
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <Label htmlFor="ws-compose-path" className={fieldLabelClass}>
+                        {t('workspace.form.repoPath.label')}
+                      </Label>
+                      <div className={fieldClass}>
+                        <Input
+                          id="ws-compose-path"
+                          className={cn(fieldInputClass, 'font-mono')}
+                          value={wsNewProjectPath}
+                          onChange={(e) => setWsNewProjectPath(e.target.value)}
+                          placeholder={t('workspace.form.repoPath.placeholder')}
+                          spellCheck={false}
+                        />
+                        {isTauri ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon-sm"
+                            className={fieldBrowseBtnClass}
+                            title={t('workspace.form.browse')}
+                            onClick={browseWsComposePath}
+                            onMouseEnter={() => browseWsComposeFolderRef.current?.startAnimation()}
+                            onMouseLeave={() => browseWsComposeFolderRef.current?.stopAnimation()}
+                          >
+                            <FolderOpenIcon ref={browseWsComposeFolderRef} size={14} />
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() =>
+                          projects.length > 0 ? setWsComposeOpen(false) : closeNewWorkspaceDialog()
+                        }
+                      >
+                        {t('workspace.form.cancel')}
+                      </Button>
+                      <Button type="submit" disabled={!wsNewProjectPath.trim()}>
+                        {t('workspace.project.submit')}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="flex max-h-[30vh] min-w-0 flex-col gap-1.5 overflow-y-auto">
+                      {projects.map((project) => {
+                        const selected = repoPath.trim() === project.repoPath;
+                        return (
+                          <button
+                            key={project.id}
+                            type="button"
+                            className={projectRadioCardClass(selected)}
+                            onClick={() => setRepoPath(project.repoPath)}
+                          >
+                            <span className={radioDotClass(selected)}>
+                              {selected ? <span className="size-[7px] rounded-full bg-foreground" /> : null}
+                            </span>
+                            <span className="flex min-w-0 flex-col gap-0.5">
+                              <span className="truncate text-[12.5px] font-medium text-foreground">
+                                {project.name}
+                              </span>
+                              <span
+                                className="truncate font-mono text-[11px] text-muted-foreground"
+                                title={project.repoPath}
+                              >
+                                {project.repoPath}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-auto self-start gap-1.5 p-0 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
+                      onClick={() => setWsComposeOpen(true)}
+                      onMouseEnter={() => wsAddProjectLinkIconRef.current?.startAnimation()}
+                      onMouseLeave={() => wsAddProjectLinkIconRef.current?.stopAnimation()}
+                    >
+                      <PlusIcon ref={wsAddProjectLinkIconRef} size={13} className="flex-none" />
+                      {t('workspace.form.addProjectLink')}
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            {/* Step 2 — configure the workspace. Only once a project is
+              * settled (`repoPath` set) and the inline add-project form isn't
+              * taking over step 1. */}
+            {repoPath.trim() !== '' && !wsComposeOpen ? (
+              <form className="flex min-w-0 flex-col gap-3.5" onSubmit={submitCreate}>
+                <StepLabel num={branchOffParent === null ? 2 : 1}>
+                  {t('workspace.form.step.configure')}
+                </StepLabel>
+
+                {branchOffParent ? (
+                  <p className={cn(hintClass, 'mx-0 mt-0 rounded-sm border border-border bg-card px-2 py-1.5')}>
+                    {t('workspace.form.branchingFrom', { branch: branchOffParent.branch })}
+                  </p>
+                ) : null}
+
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor="ws-branch-name" className={fieldLabelClass}>
+                    {t('workspace.form.branch.label')}
+                  </Label>
+                  <div className={fieldClass}>
+                    <Input
+                      id="ws-branch-name"
+                      className={cn(fieldInputClass, 'font-mono')}
+                      value={branch}
+                      onChange={(e) => setBranch(e.target.value)}
+                      placeholder={t('workspace.form.branch.placeholder')}
+                      spellCheck={false}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      className={fieldBrowseBtnClass}
+                      title={t('session.naming.shuffle')}
+                      onClick={() => setBranch(defaultBranchName())}
+                      onMouseEnter={() => branchShuffleRef.current?.startAnimation()}
+                      onMouseLeave={() => branchShuffleRef.current?.stopAnimation()}
+                    >
+                      <RefreshCwIcon ref={branchShuffleRef} size={13} />
+                    </Button>
+                  </div>
+                  <p className={cn(hintClass, 'mx-0')}>{t('workspace.form.branch.newOnlyHint')}</p>
+                  {branchInUse ? (
+                    <p className={cn(hintClass, 'mx-0')}>{t('workspace.form.branchInUse')}</p>
+                  ) : null}
+                </div>
+
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label className={fieldLabelClass}>{t('workspace.form.baseBranch.label')}</Label>
+                  <Select
+                    // Empty value (no explicit base) shows the placeholder,
+                    // not a listed option — the daemon then resolves it to
+                    // the global default or the repo's current branch (see
+                    // `WorkspaceManager.create`). The dropdown lists only
+                    // real branches.
+                    value={trimmedBaseBranch}
+                    onValueChange={setBaseBranch}
+                    disabled={branchOffParent !== null}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full bg-muted text-[12.5px] dark:bg-muted"
+                      aria-label={t('workspace.form.baseBranch.label')}
+                    >
+                      <SelectValue placeholder={t('workspace.form.baseBranch.placeholder')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {baseBranchOptions.map((item) => (
+                        <SelectItem key={item} value={item}>
+                          {item}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className={cn(hintClass, 'mx-0')}>
+                    {branchOffParent
+                      ? t('workspace.form.baseBranchLocked')
+                      : t('workspace.form.baseBranch.hint')}
+                  </p>
+                </div>
+
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label className={fieldLabelClass}>{t('workspace.form.adapter.label')}</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {adapters.map((adapter) => {
+                      const Icon = adapterIcon(adapter.id);
+                      const selected = adapter.id === adapterId;
+                      return (
+                        <Button
+                          key={adapter.id}
+                          type="button"
+                          variant="outline"
+                          disabled={!adapter.available}
+                          title={adapter.label}
+                          onClick={() => setAdapterId(adapter.id)}
+                          className={cn(
+                            'h-auto min-w-0 justify-center gap-2 py-2.5 text-[12.5px]',
+                            selected && 'border-foreground bg-card dark:bg-card',
+                          )}
+                        >
+                          <Icon
+                            size={14}
+                            className={cn('flex-none', selected ? 'text-foreground' : 'text-muted-foreground')}
+                          />
+                          <span className="truncate">{adapter.label}</span>
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {lastErrorCode === 'not_a_repo' ? (
+                  <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-card p-2">
+                    <p className="m-0 text-xs text-muted-foreground">{t('workspace.form.notARepo')}</p>
+                    <Button type="button" onClick={() => props.onInitRepo(repoPath.trim())}>
+                      {t('workspace.form.initRepo')}
+                    </Button>
+                  </div>
+                ) : null}
+
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="flex-1 sm:flex-none"
+                    onClick={closeNewWorkspaceDialog}
+                  >
+                    {t('workspace.form.cancel')}
+                  </Button>
+                  <Button
+                    type="submit"
+                    className="flex-1 sm:flex-none"
+                    disabled={!repoPath.trim() || !branch.trim() || !adapterId || branchInUse || submitting}
+                  >
+                    {submitting ? t('workspace.form.submitting') : t('workspace.form.submit')}
+                  </Button>
+                </DialogFooter>
+              </form>
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog
         open={confirmRemoveWorkspace !== null}
@@ -1328,7 +1652,7 @@ export function Sidebar(props: Props) {
             <DialogTitle>{t('session.naming.title')}</DialogTitle>
           </DialogHeader>
           <div className={fieldClass}>
-            <input
+            <Input
               ref={namingInputRef}
               className={cn(fieldInputClass, 'font-mono')}
               value={namingValue}
@@ -1363,20 +1687,12 @@ export function Sidebar(props: Props) {
             {t('session.naming.autoAlways')}
           </Label>
           <DialogFooter>
-            <button
-              type="button"
-              className={cn(navItemBase, 'w-auto flex-1 justify-center')}
-              onClick={() => setPendingCreate(null)}
-            >
-              <span className={navItemLabelClass}>{t('workspace.form.cancel')}</span>
-            </button>
-            <button
-              type="button"
-              className={cn(navItemBase, navItemPrimary, 'w-auto flex-1 justify-center')}
-              onClick={confirmNaming}
-            >
-              <span className={navItemLabelClass}>{t('session.naming.confirm')}</span>
-            </button>
+            <Button type="button" variant="ghost" className="flex-1" onClick={() => setPendingCreate(null)}>
+              {t('workspace.form.cancel')}
+            </Button>
+            <Button type="button" className="flex-1" onClick={confirmNaming}>
+              {t('session.naming.confirm')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

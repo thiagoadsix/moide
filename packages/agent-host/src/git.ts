@@ -85,11 +85,37 @@ export async function listBranches(bin: string, repoPath: string): Promise<strin
     .filter(Boolean);
 }
 
+/**
+ * Safe delete only (`git branch -d`, never `-D`) — an unmerged branch makes
+ * this throw rather than silently discard commits; callers treat it as
+ * best-effort (see `WorkspaceManager.remove`'s `deleteBranchOnRemove`).
+ */
+export async function deleteBranch(bin: string, repoPath: string, branch: string): Promise<void> {
+  await execFileP(bin, ['-C', repoPath, 'branch', '-d', branch], { timeout: 10_000 });
+}
+
 export async function branchExists(bin: string, repoPath: string, branch: string): Promise<boolean> {
   try {
     await execFileP(
       bin,
       ['-C', repoPath, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
+      { timeout: 5000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True if `ref` resolves to an actual commit (a branch, tag, remote ref, or
+ * raw sha) — i.e. something `worktree add -b <new> <path> <ref>` can branch
+ * off. Used to reject a missing base branch with a clear message up front
+ * instead of letting git fail with a raw "invalid reference" dump. */
+export async function refExists(bin: string, repoPath: string, ref: string): Promise<boolean> {
+  try {
+    await execFileP(
+      bin,
+      ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`],
       { timeout: 5000 },
     );
     return true;
@@ -240,15 +266,18 @@ export async function isRebasing(bin: string, worktreePath: string): Promise<boo
  * `git fetch` updates remote-tracking refs, not the local `baseBranch`
  * itself — and `baseBranch` is normally checked out in the repo's root
  * worktree, which git won't let fetch update anyway. Resolve the actual
- * ref to compare/rebase against: configured upstream, then `origin/<base>`
+ * ref to compare/rebase against: configured upstream, then `<remote>/<base>`
  * (meaningful once fetched), then the plain local branch for repos with no
- * remote at all. Ahead/behind and the rebase target must always agree on
- * this same resolved ref.
+ * matching remote at all. Ahead/behind and the rebase target must always
+ * agree on this same resolved ref. `remote` defaults to `origin` — see
+ * `GitSettings.defaultRemote` in `@moide/protocol` for how a caller
+ * overrides it.
  */
 export async function resolveSyncTarget(
   bin: string,
   worktreePath: string,
   baseBranch: string,
+  remote = 'origin',
 ): Promise<string> {
   const upstream = `${baseBranch}@{upstream}`;
   try {
@@ -262,12 +291,12 @@ export async function resolveSyncTarget(
   try {
     await execFileP(
       bin,
-      ['-C', worktreePath, 'rev-parse', '--verify', '--quiet', `origin/${baseBranch}`],
+      ['-C', worktreePath, 'rev-parse', '--verify', '--quiet', `${remote}/${baseBranch}`],
       { timeout: 5000 },
     );
-    return `origin/${baseBranch}`;
+    return `${remote}/${baseBranch}`;
   } catch {
-    // no origin remote, or no matching branch there — fall back to local
+    // no matching remote-tracking branch there — fall back to local
   }
   return baseBranch;
 }
@@ -320,12 +349,13 @@ export async function rebaseOntoBase(
   bin: string,
   worktreePath: string,
   baseBranch: string,
+  remote = 'origin',
 ): Promise<RebaseResult> {
   if (await isRebasing(bin, worktreePath)) {
     return { ok: false, conflicts: await conflictedFiles(bin, worktreePath) };
   }
   await fetchQuiet(bin, worktreePath);
-  const target = await resolveSyncTarget(bin, worktreePath, baseBranch);
+  const target = await resolveSyncTarget(bin, worktreePath, baseBranch, remote);
   try {
     await execFileP(bin, ['-C', worktreePath, 'rebase', target], { timeout: 30_000 });
     return { ok: true, conflicts: [] };

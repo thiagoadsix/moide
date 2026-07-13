@@ -32,6 +32,27 @@
   --ui: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
+/* Light mirror of the palette above, same grayscale-only, no-hue-accents
+ * rule. Elevation direction is preserved (raised surfaces lighten), just
+ * remapped into a light range instead of dark: --page-bg is the most
+ * "recessed" of the four neutrals, --bg-raised the closest to white. Applied
+ * via `data-theme` (not a `prefers-color-scheme` block) because the theme is
+ * resolved once in JS — see theme/ThemeProvider.tsx — and reflected onto
+ * <html> as a concrete value so `system` never has to be re-derived in CSS. */
+:root[data-theme='light'] {
+  --page-bg: #ececee;
+  --bg: #f6f6f7;
+  --bg-raised: #ffffff;
+  --bg-inset: #f1f1f3;
+  --line: #e4e4e7;
+  --text: #18181b;
+  --muted: #71717a;
+  --dim: #a1a1aa;
+  --accent: #18181b;
+  --accent-ink: #f4f4f5;
+  --danger: #b3413f;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -63,6 +84,23 @@ body {
   outline: 2px solid var(--text);
   outline-offset: 2px;
   border-radius: 3px;
+}
+
+/* A `radix-ui` `Dialog` sets `pointer-events: none` directly on `<body>`
+ * while open (the standard modal technique — nothing outside the dialog
+ * should be clickable), then punches a hole back through for its own
+ * `Dialog.Content` specifically via an inline `pointer-events: auto`. A
+ * `@base-ui/react` `Combobox` popup is a SEPARATE subtree — portaled to
+ * `document.body`, not nested inside `Dialog.Content` — so it never gets
+ * that same hole punched through it and just inherits `none` from `<body>`,
+ * making every option inside it unclickable: the click passes straight
+ * through the (invisible-to-hit-testing) popup to whatever real content is
+ * underneath it, which reads as "picking a branch clicks whatever's
+ * behind the dropdown" (a `Combobox` nested inside a `Dialog` is the only
+ * case that surfaces this — this app's inline sidebar forms never hit it,
+ * since they're not inside any `Dialog`). */
+[data-slot='combobox-content'] {
+  pointer-events: auto;
 }
 
 /* Keyframe primitives — Tailwind utilities can't express a @keyframes

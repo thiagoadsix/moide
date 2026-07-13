@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter } from '@moide/adapters';
-import { slugBranch, type SessionInfo, type WorkspaceInfo } from '@moide/protocol';
+import { slugBranch, type GitSettings, type SessionInfo, type WorkspaceInfo } from '@moide/protocol';
 import { readJsonFile, workspacesFilePath, writeJsonFile } from './config.js';
 import * as git from './git.js';
 import type { SessionManager, Subscriber } from './session-manager.js';
@@ -23,6 +24,16 @@ export class WorkspaceError extends Error {
 /** How long removal waits for a just-killed session's process to actually
  * exit before touching its worktree (see SessionManager.waitForExit). */
 const KILL_WAIT_MS = 5000;
+
+/** Expands a leading `~`/`~/` to the home dir — git (and `path.join`) never
+ * expand `~` themselves (only a shell does), so a `worktreesDir` like
+ * `~/.moide/worktrees` typed into Settings would otherwise be taken
+ * literally and create a folder actually named `~`. */
+function expandHome(p: string): string {
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
 
 interface ManagedWorkspace {
   info: WorkspaceInfo;
@@ -73,6 +84,10 @@ export class WorkspaceManager {
     private adapters: Map<string, AgentAdapter>,
     /** Global listeners (all connections) for lifecycle events. */
     private broadcastAll: Subscriber,
+    /** Plain callback into `SettingsManager` (same closure-injection style as
+     * `ProjectManager`'s `hasWorkspacesForRepo`) rather than importing it
+     * directly — avoids a cycle. */
+    private getGitSettings: () => GitSettings,
   ) {}
 
   list(): WorkspaceInfo[] {
@@ -203,7 +218,9 @@ export class WorkspaceManager {
     // reports — `init()`'s startup reconciliation compares them as plain
     // strings, and git always reports the canonical path.
     const repoPath = fs.realpathSync(typedRepoPath);
-    const baseBranch = opts.baseBranch?.trim() || (await git.currentBranch(bin, repoPath));
+    const gitSettings = this.getGitSettings();
+    const baseBranch =
+      opts.baseBranch?.trim() || gitSettings.defaultBaseBranch || (await git.currentBranch(bin, repoPath));
 
     // A stale/removed parent id is dropped rather than rejected — a "New
     // workspace from this branch" click racing a parent removal shouldn't
@@ -211,10 +228,17 @@ export class WorkspaceManager {
     // worktree nests on disk).
     const parent = opts.parentWorkspaceId ? this.workspaces.get(opts.parentWorkspaceId) : undefined;
     const parentWorkspaceId = parent ? parent.info.id : null;
-    // Worktrees always live under `<repoPath>/.worktrees/`, never wherever
-    // the client asks — a child nests inside its parent's own directory, so
-    // the tree on disk mirrors the sidebar's parent/child tree exactly.
-    const worktreeBase = parent ? parent.info.worktreePath : path.join(repoPath, '.worktrees');
+    // Worktrees live under `<repoPath>/.worktrees/` by default, or under
+    // `Settings.git.worktreesDir` (namespaced by repo folder name, since
+    // that directory can be shared across repos) when configured — never
+    // wherever the client asks. A child nests inside its parent's own
+    // directory either way, so the tree on disk mirrors the sidebar's
+    // parent/child tree exactly regardless of this setting.
+    const worktreeBase = parent
+      ? parent.info.worktreePath
+      : gitSettings.worktreesDir
+        ? path.join(expandHome(gitSettings.worktreesDir), path.basename(repoPath))
+        : path.join(repoPath, '.worktrees');
     const worktreePath = path.join(worktreeBase, slugBranch(branch));
 
     // A branch can only be checked out in one worktree at a time — this is
@@ -247,8 +271,30 @@ export class WorkspaceManager {
       );
     }
 
+    // A brand-new branch is cut from `baseBranch`; reject a base that doesn't
+    // exist in this repo (e.g. a global default like "develop" set in
+    // Settings but absent here) with a clear, actionable message up front,
+    // instead of letting `worktree add` fail with a raw "invalid reference"
+    // dump. Only checked in the new-branch case — reusing an existing branch
+    // ignores `baseBranch` entirely (see `worktreeAdd`).
+    if (
+      !(await git.branchExists(bin, repoPath, branch)) &&
+      !(await git.refExists(bin, repoPath, baseBranch))
+    ) {
+      throw new WorkspaceError(
+        'base_branch_not_found',
+        `Base branch "${baseBranch}" doesn't exist in this repository. Pick a different base branch.`,
+        { baseBranch },
+      );
+    }
+
     await git.worktreeAdd(bin, repoPath, branch, worktreePath, baseBranch);
-    await git.ensureWorktreesIgnored(repoPath);
+    // Only relevant when the worktree actually lives inside the repo (the
+    // default) — a `worktreesDir` override puts it outside entirely, so
+    // there's nothing in the repo's own working tree to ignore.
+    if (!gitSettings.worktreesDir) {
+      await git.ensureWorktreesIgnored(repoPath);
+    }
 
     let session: SessionInfo;
     try {
@@ -289,7 +335,8 @@ export class WorkspaceManager {
   async sync(workspaceId: string): Promise<SyncResult> {
     const managed = this.mustGet(workspaceId);
     const bin = await this.requireGitBinary();
-    const result = await git.rebaseOntoBase(bin, managed.info.worktreePath, managed.info.baseBranch);
+    const remote = this.getGitSettings().defaultRemote ?? 'origin';
+    const result = await git.rebaseOntoBase(bin, managed.info.worktreePath, managed.info.baseBranch, remote);
     managed.info = await this.refreshStatus(bin, managed.info);
     this.broadcastAll({ type: 'workspace.updated', workspace: managed.info });
     return {
@@ -335,6 +382,14 @@ export class WorkspaceManager {
         );
       }
 
+      if (this.getGitSettings().deleteBranchOnRemove) {
+        // Best-effort, safe delete only (`git branch -d`) — an unmerged
+        // branch throws and is left alone rather than force-deleted; this
+        // never blocks or fails the workspace removal that already
+        // succeeded above.
+        await git.deleteBranch(bin, managed.info.repoPath, managed.info.branch).catch(() => {});
+      }
+
       // Worktree is gone — clean up the now-exited session entries too
       // (best effort: a stuck process past the wait timeout would make one
       // of these throw, which shouldn't block the rest or the workspace
@@ -355,6 +410,22 @@ export class WorkspaceManager {
     this.broadcastAll({ type: 'workspace.removed', workspaceId });
   }
 
+  /** Background sweep driven by `Settings.git.autoSyncIntervalMinutes` (see
+   * the timer in `index.ts`) — fetches+rebases every workspace that isn't
+   * already dirty or mid-rebase, best-effort per workspace (one failure
+   * never stops the sweep). Reuses `sync()` itself, so the UI sees the same
+   * `workspace.updated` broadcasts a manual "Sync" click would produce. */
+  async autoSyncAll(): Promise<void> {
+    for (const managed of [...this.workspaces.values()]) {
+      if (managed.info.dirty || managed.info.rebasing) continue;
+      try {
+        await this.sync(managed.info.id);
+      } catch (err) {
+        console.warn(`[workspace-manager] auto-sync failed for workspace ${managed.info.id}:`, err);
+      }
+    }
+  }
+
   private async refreshStatus(bin: string, info: WorkspaceInfo): Promise<WorkspaceInfo> {
     const rebasing = await git.isRebasing(bin, info.worktreePath).catch(() => false);
     if (rebasing) {
@@ -362,7 +433,8 @@ export class WorkspaceManager {
       return { ...info, rebasing: true, conflicts };
     }
     try {
-      const target = await git.resolveSyncTarget(bin, info.worktreePath, info.baseBranch);
+      const remote = this.getGitSettings().defaultRemote ?? 'origin';
+      const target = await git.resolveSyncTarget(bin, info.worktreePath, info.baseBranch, remote);
       const [{ ahead, behind }, dirty] = await Promise.all([
         git.aheadBehind(bin, info.worktreePath, target),
         git.isDirty(bin, info.worktreePath),

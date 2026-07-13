@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter } from '@moide/adapters';
-import type { ServerMessage, SessionInfo } from '@moide/protocol';
+import type { AdapterLaunchOptions, ServerMessage, SessionInfo } from '@moide/protocol';
 import type { BackendSession, SessionBackendDriver } from './backends/types.js';
 import { readJsonFile, sessionsFilePath, writeJsonFile } from './config.js';
 import { createTitleWatcher } from './title-watcher.js';
@@ -64,6 +64,12 @@ export class SessionManager {
     private adapters: Map<string, AgentAdapter>,
     /** Ouvintes globais (todas as conexões) para eventos de ciclo de vida. */
     private broadcastAll: Subscriber,
+    /** Reads Settings' `adapterLaunchOptions` entry for a given adapter —
+     * same closure-injection style as `WorkspaceManager`'s
+     * `getDefaultBaseBranch`. An adapter with no configured entry (the
+     * common case) gets `{ options: {}, extraArgs: [] }`, which every
+     * `AgentAdapter.launch()` implementation treats as "use my defaults". */
+    private getAdapterLaunchOptions: (adapterId: string) => AdapterLaunchOptions,
   ) {}
 
   list(): SessionInfo[] {
@@ -89,7 +95,8 @@ export class SessionManager {
 
     const cwd = opts.cwd?.trim() || os.homedir();
     const name = opts.name?.trim() || undefined;
-    const spec = await adapter.launch({ cwd, name });
+    const { options: launchOptions, extraArgs } = this.getAdapterLaunchOptions(opts.adapterId);
+    const spec = await adapter.launch({ cwd, name, launchOptions, extraArgs });
     const env = buildEnv(spec.env);
 
     const session = this.driver.spawn({

@@ -45,6 +45,27 @@ export const SessionInfoSchema = z.object({
 });
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
+/** Mirrors `SettingsFieldOption` in `@moide/adapters` — duplicated here (not
+ * imported) since this is the zod validation boundary the wire format
+ * actually crosses; the adapters package stays protocol-agnostic. */
+export const SettingsFieldOptionSchema = z.object({
+  value: z.string(),
+  dangerous: z.boolean().optional(),
+});
+export type SettingsFieldOption = z.infer<typeof SettingsFieldOptionSchema>;
+
+/** Mirrors `SettingsField` in `@moide/adapters`. Carries no display text —
+ * see that type's doc comment for why: the UI derives every label/hint from
+ * an i18n key convention instead, so a brand-new adapter's Settings section
+ * renders (if untranslated) without any protocol/UI change. */
+export const SettingsFieldSchema = z.object({
+  key: z.string(),
+  type: z.enum(['select', 'text']),
+  default: z.string(),
+  options: z.array(SettingsFieldOptionSchema).optional(),
+});
+export type SettingsField = z.infer<typeof SettingsFieldSchema>;
+
 export const AdapterInfoSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -53,6 +74,12 @@ export const AdapterInfoSchema = z.object({
   binaryPath: z.string().nullable(),
   /** Hint shown in the UI when the adapter isn't available. */
   hint: z.string().nullable(),
+  /** This adapter's declared Settings fields — empty for an adapter with
+   * nothing to configure (e.g. `shell`). See `SettingsFieldSchema`. */
+  settingsFields: z.array(SettingsFieldSchema),
+  /** Link to this adapter's own CLI reference, shown as a "Docs" link atop
+   * its Settings section — `null` when the adapter declares none. */
+  docsUrl: z.string().nullable(),
 });
 export type AdapterInfo = z.infer<typeof AdapterInfoSchema>;
 
@@ -102,6 +129,63 @@ export const ProjectInfoSchema = z.object({
   createdAt: z.number(),
 });
 export type ProjectInfo = z.infer<typeof ProjectInfoSchema>;
+
+/** One adapter's launch customization — `options` holds values for that
+ * adapter's own declared `settingsFields` (keyed by field `key`), and
+ * `extraArgs` is the universal raw-CLI-flags escape hatch every adapter
+ * gets regardless of what it declares. See `AgentAdapter.launch` in
+ * `@moide/adapters`. */
+export const AdapterLaunchOptionsSchema = z.object({
+  options: z.record(z.string(), z.string()),
+  /** Naive whitespace-split from a single Settings text field, so a quoted
+   * value with embedded spaces (e.g. `--allowedTools "Bash(git log *)"`)
+   * isn't supported. */
+  extraArgs: z.array(z.string()),
+});
+export type AdapterLaunchOptions = z.infer<typeof AdapterLaunchOptionsSchema>;
+
+export const GitSettingsSchema = z.object({
+  /** Base branch used when `workspace.create` omits `baseBranch` — `null`
+   * (the default) keeps today's behavior of resolving it from the repo's
+   * currently checked-out branch. Set once here instead of retyped into
+   * every "New workspace" form. */
+  defaultBaseBranch: z.string().nullable(),
+  /** Also deletes the local branch (safe `git branch -d` — best-effort; an
+   * unmerged branch is left alone rather than force-deleted) when a
+   * workspace is removed. `false` (the default) keeps today's behavior:
+   * only the worktree goes, the branch survives. */
+  deleteBranchOnRemove: z.boolean(),
+  /** Remote name used to resolve the sync/rebase target when the base
+   * branch has no configured upstream — `null` keeps today's implicit
+   * `origin` fallback (see `resolveSyncTarget` in `agent-host/src/git.ts`). */
+  defaultRemote: z.string().nullable(),
+  /** Base directory new worktrees are created under, outside the repo —
+   * `null` keeps today's `<repoPath>/.worktrees/`. A child workspace ("New
+   * workspace from this branch") always nests under its parent's own
+   * directory regardless of this setting. */
+  worktreesDir: z.string().nullable(),
+  /** Minutes between automatic fetch+rebase sweeps of every workspace —
+   * `null` (the default) disables it, keeping today's manual-only "Sync"
+   * button behavior. A workspace that's dirty or already mid-rebase is
+   * skipped by a sweep, never auto-touched. */
+  autoSyncIntervalMinutes: z.number().nullable(),
+});
+export type GitSettings = z.infer<typeof GitSettingsSchema>;
+
+/** User-configurable app settings, persisted daemon-side in `settings.json`
+ * (see `agent-host/src/settings-manager.ts`) — shared across every window,
+ * unlike UI-only preferences (theme, locale) which live in each window's own
+ * `localStorage` and never touch the daemon. */
+export const AppSettingsSchema = z.object({
+  git: GitSettingsSchema,
+  /** Per-adapter launch customization, keyed by `AgentAdapter.id` — a
+   * missing entry means "use that adapter's own defaults" (every declared
+   * field's own `default`, no extra args). Deliberately adapter-agnostic:
+   * a brand-new adapter needs no change here, just its own entry appearing
+   * once the user configures it. */
+  adapterLaunchOptions: z.record(z.string(), AdapterLaunchOptionsSchema),
+});
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
 /** Content of the daemon.json file written by agent-host in configDir. */
 export const DaemonInfoSchema = z.object({
@@ -207,6 +291,18 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   /** Blocked (see `workspace.remove.blocked`-style errors) while the project
    * still has any workspace — never cascades into deleting worktrees. */
   z.object({ type: z.literal('project.remove'), projectId: z.string() }),
+  /** Replaces the whole settings object — the client always sends its full,
+   * locally-merged copy rather than a sparse patch, so there's no server-side
+   * partial-merge to get wrong (a nested field like `claudeCode.extraArgs`
+   * silently reverting to its default because a patch only touched
+   * `claudeCode.permissionMode` is exactly the bug this avoids). No
+   * `requestId`/direct reply (same as `workspace.remove`/`project.remove`):
+   * the daemon broadcasts `settings.updated` either way, which every
+   * connection (including the sender) applies to its local state. */
+  z.object({
+    type: z.literal('settings.update'),
+    settings: AppSettingsSchema,
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -226,6 +322,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
      * `workspace.list` request for a freshly-recomputed read. */
     workspaces: z.array(WorkspaceInfoSchema),
     projects: z.array(ProjectInfoSchema),
+    settings: AppSettingsSchema,
   }),
   z.object({
     type: z.literal('session.created'),
@@ -297,6 +394,9 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     project: ProjectInfoSchema,
   }),
   z.object({ type: z.literal('project.removed'), projectId: z.string() }),
+  /** Broadcast whenever `settings.update` is processed — see its doc comment
+   * on `ClientMessageSchema`. */
+  z.object({ type: z.literal('settings.updated'), settings: AppSettingsSchema }),
   z.object({
     type: z.literal('error'),
     requestId: z.string().optional(),

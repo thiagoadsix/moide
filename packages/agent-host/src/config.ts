@@ -49,6 +49,7 @@ export function removeDaemonInfo(): void {
 const WORKSPACES_FILE = 'workspaces.json';
 const PROJECTS_FILE = 'projects.json';
 const SESSIONS_FILE = 'sessions.json';
+const SETTINGS_FILE = 'settings.json';
 
 export function workspacesFilePath(): string {
   return path.join(configDir(), WORKSPACES_FILE);
@@ -60,6 +61,10 @@ export function projectsFilePath(): string {
 
 export function sessionsFilePath(): string {
   return path.join(configDir(), SESSIONS_FILE);
+}
+
+export function settingsFilePath(): string {
+  return path.join(configDir(), SETTINGS_FILE);
 }
 
 /** Best-effort JSON read: a missing file, unreadable file, or malformed

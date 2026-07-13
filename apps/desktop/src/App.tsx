@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdapterInfo,
+  AppSettings,
   ProjectInfo,
   SessionInfo,
   WorkspaceInfo,
@@ -15,6 +16,7 @@ import { TooltipProvider } from './components/ui/tooltip';
 import { PaneView, type DropZone } from './components/PaneView';
 import { TitleBar } from './components/TitleBar';
 import { DaemonClient, isTauriEnv, type ConnState } from './lib/daemon';
+import { intentionallyKilledSessions } from './lib/killed-sessions';
 import {
   ROOT_PANE_ID,
   assignSession,
@@ -92,6 +94,16 @@ export default function App() {
     undefined,
   );
   const [branches, setBranches] = useState<string[]>([]);
+  const [settings, setSettings] = useState<AppSettings>({
+    git: {
+      defaultBaseBranch: null,
+      deleteBranchOnRemove: false,
+      defaultRemote: null,
+      worktreesDir: null,
+      autoSyncIntervalMinutes: null,
+    },
+    adapterLaunchOptions: {},
+  });
 
   const refreshWorkspaces = () => {
     client.send({ type: 'workspace.list', requestId: crypto.randomUUID() });
@@ -106,6 +118,7 @@ export default function App() {
           setSessions(msg.sessions);
           setWorkspaces(msg.workspaces);
           setProjects(msg.projects);
+          setSettings(msg.settings);
           refreshWorkspaces();
           break;
         case 'session.updated':
@@ -180,6 +193,9 @@ export default function App() {
           break;
         case 'project.removed':
           setProjects((prev) => prev.filter((p) => p.id !== msg.projectId));
+          break;
+        case 'settings.updated':
+          setSettings(msg.settings);
           break;
         case 'error': {
           // `msg.message` is an English fallback for codes with no
@@ -308,6 +324,13 @@ export default function App() {
     });
   };
 
+  const killSession = (sessionId: string) => {
+    // Flag it as a deliberate kill so the Terminal shows a clean "session
+    // ended" for the resulting exit instead of the process's raw exit code.
+    intentionallyKilledSessions.add(sessionId);
+    client.send({ type: 'session.kill', sessionId });
+  };
+
   const removeSession = (sessionId: string) => {
     client.send({ type: 'session.remove', sessionId });
   };
@@ -392,6 +415,13 @@ export default function App() {
     client.send({ type: 'workspace.remove', workspaceId });
   };
 
+  // Always sends the full, locally-merged settings object — see
+  // `settings.update`'s doc comment in `@moide/protocol` for why a sparse
+  // patch isn't sent over the wire.
+  const updateSettings = (patch: Partial<AppSettings>) => {
+    client.send({ type: 'settings.update', settings: { ...settings, ...patch } });
+  };
+
   // The sidebar highlights whichever session is showing in the *focused*
   // pane — with no splits that's just the one pane there is.
   const focusedPane = findPane(paneTree, focusedPaneId);
@@ -418,7 +448,12 @@ export default function App() {
          * the properties that scopes `position: fixed` descendants to the
          * nearest ancestor that sets it), so the sidebar is correctly
          * clipped to this row's own bounds. */}
-        <div className="flex min-h-0 flex-1 gap-2.5 bg-background p-2.5 will-change-transform">
+        {/* No flex `gap` between the sidebar and main — an offcanvas sidebar
+         * collapses to width 0 but a flex gap would still reserve its 10px
+         * beside `main`, leaving dead space against the collapsed edge. The
+         * spacing lives on `main`'s left margin instead, keyed off the
+         * sidebar's own `peer` collapse state so it disappears with it. */}
+        <div className="flex min-h-0 flex-1 bg-background p-2.5 will-change-transform">
           <Sidebar
             adapters={adapters}
             workspaces={workspaces}
@@ -433,9 +468,11 @@ export default function App() {
             lastErrorCode={lastErrorCode}
             lastErrorParams={lastErrorParams}
             branches={branches}
+            settings={settings}
             onSelect={selectSession}
             onCreateWorkspace={createWorkspace}
             onCreateSession={createSession}
+            onKillSession={killSession}
             onRemoveSession={removeSession}
             onRenameSession={renameSession}
             onSyncWorkspace={syncWorkspace}
@@ -444,9 +481,10 @@ export default function App() {
             onInitRepo={initRepo}
             onAddProject={addProject}
             onRemoveProject={removeProject}
+            onUpdateSettings={updateSettings}
           />
 
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)]">
+          <main className="ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)] transition-[margin] duration-200 ease-linear peer-data-[state=collapsed]:ml-0">
             <PaneView
               node={paneTree}
               sessions={sessions}
@@ -459,6 +497,8 @@ export default function App() {
               onSizesChange={resizePane}
               onDropSession={dropSessionOnPane}
               onDropFiles={dropFilesOnSession}
+              onCreateSession={createSession}
+              onRemoveSession={removeSession}
             />
           </main>
         </div>

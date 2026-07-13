@@ -3,9 +3,55 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AdapterUnavailableError, type AgentAdapter } from './types.js';
+import { AdapterUnavailableError, type AgentAdapter, type SettingsField } from './types.js';
 
 const execFileP = promisify(execFile);
+
+const DOCS_URL = 'https://code.claude.com/docs/en/cli-reference';
+
+/** See the CLI reference (`DOCS_URL`): `--permission-mode` accepts
+ * `default|acceptEdits|plan|bypassPermissions` (among others not exposed in
+ * Settings — `auto`/`dontAsk`/`manual` add nothing distinct worth surfacing
+ * here). `default` needs no flag at all — it's already Claude Code's own
+ * built-in default, see `launch()` below. */
+const PERMISSION_MODE_FIELD: SettingsField = {
+  key: 'permissionMode',
+  type: 'select',
+  default: 'default',
+  options: [
+    { value: 'default' },
+    { value: 'acceptEdits' },
+    { value: 'plan' },
+    // Exact equivalent of --dangerously-skip-permissions.
+    { value: 'bypassPermissions', dangerous: true },
+  ],
+};
+
+/** `--model` (see `DOCS_URL`) also accepts a full model name, not just these
+ * aliases — that's covered by the universal "extra arguments" field, not
+ * worth a second control here. */
+const MODEL_FIELD: SettingsField = {
+  key: 'model',
+  type: 'select',
+  default: 'default',
+  options: [{ value: 'default' }, { value: 'sonnet' }, { value: 'opus' }, { value: 'haiku' }, { value: 'fable' }],
+};
+
+/** `--effort` (see `DOCS_URL`). */
+const EFFORT_FIELD: SettingsField = {
+  key: 'effort',
+  type: 'select',
+  default: 'default',
+  options: [
+    { value: 'default' },
+    { value: 'low' },
+    { value: 'medium' },
+    { value: 'high' },
+    { value: 'xhigh' },
+    { value: 'max' },
+    { value: 'ultracode' },
+  ],
+};
 
 const INSTALL_HINT =
   'Claude Code não encontrado. Instale pelo guia oficial (https://code.claude.com/docs) e reabra o app.';
@@ -64,6 +110,8 @@ export const claudeCodeAdapter: AgentAdapter = {
   // BYOK (fase 3): chave do usuário injetada aqui a partir do keychain do SO.
   // Compliance Anthropic: autenticação de terceiros deve ser via API key.
   authEnvVars: ['ANTHROPIC_API_KEY'],
+  settingsFields: [PERMISSION_MODE_FIELD, MODEL_FIELD, EFFORT_FIELD],
+  docsUrl: DOCS_URL,
 
   async detect() {
     const binaryPath = await resolveClaudeBinary();
@@ -78,7 +126,12 @@ export const claudeCodeAdapter: AgentAdapter = {
     };
   },
 
-  async launch(opts: { cwd: string; name?: string }) {
+  async launch(opts: {
+    cwd: string;
+    name?: string;
+    launchOptions?: Record<string, string>;
+    extraArgs?: string[];
+  }) {
     const binaryPath = await resolveClaudeBinary();
     if (!binaryPath) {
       throw new AdapterUnavailableError('claude-code', INSTALL_HINT);
@@ -88,6 +141,19 @@ export const claudeCodeAdapter: AgentAdapter = {
     // title-watcher then picks that same title back up via the standard
     // OSC mechanism, so our UI and Claude Code's own state stay in sync.
     const args = opts.name ? ['-n', opts.name] : [];
+    const permissionMode = opts.launchOptions?.permissionMode;
+    if (permissionMode && permissionMode !== 'default') {
+      args.push('--permission-mode', permissionMode);
+    }
+    const model = opts.launchOptions?.model;
+    if (model && model !== 'default') {
+      args.push('--model', model);
+    }
+    const effort = opts.launchOptions?.effort;
+    if (effort && effort !== 'default') {
+      args.push('--effort', effort);
+    }
+    args.push(...(opts.extraArgs ?? []));
     return { command: binaryPath, args };
   },
 };

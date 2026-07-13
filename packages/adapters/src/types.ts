@@ -20,6 +20,28 @@ export interface AdapterDetection {
   hint: string | null;
 }
 
+/** One config value an adapter's Settings UI section exposes. Carries no
+ * display text on purpose — the UI derives every label/hint from a fixed
+ * i18n key convention (`settings.adapter.<adapterId>.<field.key>.*`, see
+ * `SettingsPanel.tsx`), so a new adapter needs zero frontend changes to get
+ * a working (if untranslated) Settings section; someone can add copy for it
+ * later purely in `translations.ts`. */
+export interface SettingsFieldOption {
+  value: string;
+  /** The Settings UI requires an explicit confirm step before applying this
+   * option (see Claude Code's `bypassPermissions`). */
+  dangerous?: boolean;
+}
+
+export interface SettingsField {
+  key: string;
+  type: 'select' | 'text';
+  /** Value used when Settings has no entry for this field yet. */
+  default: string;
+  /** Required for `type: 'select'`, unused for `type: 'text'`. */
+  options?: SettingsFieldOption[];
+}
+
 export interface AgentAdapter {
   id: string;
   label: string;
@@ -30,7 +52,29 @@ export interface AgentAdapter {
    */
   authEnvVars: string[];
   detect(): Promise<AdapterDetection>;
-  launch(opts: { cwd: string; name?: string }): Promise<LaunchSpec>;
+  /**
+   * `launchOptions` carries this adapter's own `settingsFields` values,
+   * keyed by field `key` (e.g. `{ permissionMode: 'acceptEdits' }`) — an
+   * adapter that doesn't recognize a key just ignores it, so a stale value
+   * left over from a previous version of `settingsFields` never breaks
+   * anything. `extraArgs` is a universal raw-CLI-flags passthrough every
+   * adapter gets regardless of its own declared fields.
+   */
+  launch(opts: {
+    cwd: string;
+    name?: string;
+    launchOptions?: Record<string, string>;
+    extraArgs?: string[];
+  }): Promise<LaunchSpec>;
+  /** Declares this adapter's own Settings UI, if any — omitted (or empty)
+   * means no dedicated section beyond the universal "extra arguments"
+   * field. The Settings screen renders one section per adapter purely from
+   * this array, so adding a new adapter never requires touching
+   * `SettingsPanel.tsx`, the protocol, or `SessionManager`. */
+  settingsFields?: SettingsField[];
+  /** Link to this adapter's own CLI reference — shown as a "Docs" link atop
+   * its Settings section, if present. */
+  docsUrl?: string;
 }
 
 export class AdapterUnavailableError extends Error {

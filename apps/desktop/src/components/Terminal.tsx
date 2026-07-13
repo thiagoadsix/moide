@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import type { SessionInfo } from '@moide/protocol';
 import type { DaemonClient } from '../lib/daemon';
+import { intentionallyKilledSessions } from '../lib/killed-sessions';
 import { useI18n } from '../i18n/I18nProvider';
 
 /** Neutral terminal palette matching the app's grayscale tokens — no accent
@@ -33,10 +34,19 @@ export function TerminalView({ client, session }: Props) {
   const { t } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
+  // Covers the attach/replay gap with a skeleton so a freshly-opened or
+  // just-restarted session shows something intentional instead of a blank
+  // black pane while the PTY connects and its scrollback streams in.
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    setReady(false);
+    const markReady = () => setReady(true);
+    // Fallback: a session that legitimately emits nothing for a beat (or an
+    // attach with an empty scrollback) shouldn't leave the skeleton stuck.
+    const readyTimer = setTimeout(markReady, 1500);
 
     const term = new XTerm({
       fontFamily: MONO_STACK,
@@ -62,12 +72,21 @@ export function TerminalView({ client, session }: Props) {
     const offMessage = client.onMessage((msg) => {
       if (msg.type === 'session.replay' && msg.sessionId === sessionId) {
         term.write(msg.data);
+        markReady();
       } else if (msg.type === 'session.output' && msg.sessionId === sessionId) {
         term.write(msg.data);
+        markReady();
       } else if (msg.type === 'session.exit' && msg.sessionId === sessionId) {
+        // A deliberate kill (or a clean exit) shouldn't dump a scary "exit
+        // code" line — `.delete()` both checks and clears the flag. The code
+        // is kept only for a genuine non-zero crash, where it's the useful
+        // part. Inferring "killed" from the code doesn't work: it varies by
+        // process (SIGHUP'd Claude Code → 129, shell → 1), hence the explicit
+        // flag set when the user triggers the kill.
+        const wasKilled = intentionallyKilledSessions.delete(sessionId);
         const label =
-          msg.exitCode === null
-            ? tRef.current('panel.terminal.exited')
+          wasKilled || msg.exitCode === null || msg.exitCode === 0
+            ? tRef.current('panel.terminal.ended')
             : tRef.current('panel.terminal.exitedWithCode', { code: msg.exitCode });
         term.write(`\r\n\x1b[2m[${label}]\x1b[0m\r\n`);
       }
@@ -109,6 +128,7 @@ export function TerminalView({ client, session }: Props) {
     return () => {
       observer.disconnect();
       cancelAnimationFrame(raf);
+      clearTimeout(readyTimer);
       client.send({ type: 'session.detach', sessionId });
       offMessage();
       dataDisposable.dispose();
@@ -121,13 +141,36 @@ export function TerminalView({ client, session }: Props) {
   }, [client, session.id]);
 
   return (
-    <div className="min-h-0 flex-1 bg-muted py-2.5 pr-1 pl-3">
+    <div className="relative min-h-0 flex-1 bg-muted py-2.5 pr-1 pl-3">
       {/* FitAddon measures this element's clientHeight/Width directly — it
        * must carry no padding of its own, or FitAddon overshoots by the
        * padding size and the bottom row(s) render past the visible area,
        * clipped by the panel's own overflow-hidden. Padding lives on the
        * wrapper above instead. */}
       <div ref={containerRef} className="h-full w-full [&_.xterm]:h-full" />
+      {ready ? null : <TerminalSkeleton />}
+    </div>
+  );
+}
+
+/** Placeholder shown over the terminal while a session attaches — a few
+ * pulsing, staggered lines that read as "content loading" without pretending
+ * to be real output. `bg-card` (one step lighter than the terminal's
+ * `bg-muted`) keeps the bars visible against the dark background. */
+function TerminalSkeleton() {
+  const widths = [46, 72, 34, 61, 52, 40, 66];
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 flex flex-col gap-2.5 bg-muted px-3 py-2.5"
+      aria-hidden
+    >
+      {widths.map((w, i) => (
+        <div
+          key={i}
+          className="h-3 flex-none animate-pulse rounded bg-card"
+          style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }}
+        />
+      ))}
     </div>
   );
 }

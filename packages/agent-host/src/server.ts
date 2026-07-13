@@ -9,6 +9,7 @@ import {
 } from '@moide/protocol';
 import { ProjectError, ProjectManager } from './project-manager.js';
 import { SessionError, SessionManager, type Subscriber } from './session-manager.js';
+import { SettingsManager } from './settings-manager.js';
 import { WorkspaceError, WorkspaceManager } from './workspace-manager.js';
 
 export interface ServerContext {
@@ -18,6 +19,7 @@ export interface ServerContext {
   manager: SessionManager;
   workspaceManager: WorkspaceManager;
   projectManager: ProjectManager;
+  settingsManager: SettingsManager;
 }
 
 interface StartedServer {
@@ -62,7 +64,8 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
       }
 
       clients.add(ws);
-      const { daemonVersion, backendId, adapters, manager, workspaceManager, projectManager } = ctx();
+      const { daemonVersion, backendId, adapters, manager, workspaceManager, projectManager, settingsManager } =
+        ctx();
 
       const send = (msg: ServerMessage) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
@@ -79,6 +82,7 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
         // freshly-recomputed read instead of blocking the handshake on it.
         workspaces: workspaceManager.list(),
         projects: projectManager.list(),
+        settings: settingsManager.get(),
       });
 
       ws.on('message', async (raw) => {
@@ -88,7 +92,7 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
           return;
         }
         try {
-          await handle(parsed.data, manager, workspaceManager, projectManager, send);
+          await handle(parsed.data, manager, workspaceManager, projectManager, settingsManager, send);
         } catch (err) {
           const requestId = 'requestId' in parsed.data ? parsed.data.requestId : undefined;
           if (err instanceof SessionError || err instanceof WorkspaceError || err instanceof ProjectError) {
@@ -118,6 +122,7 @@ async function handle(
   manager: SessionManager,
   workspaceManager: WorkspaceManager,
   projectManager: ProjectManager,
+  settingsManager: SettingsManager,
   send: Subscriber,
 ): Promise<void> {
   switch (msg.type) {
@@ -220,6 +225,9 @@ async function handle(
     }
     case 'project.remove':
       projectManager.remove(msg.projectId);
+      break;
+    case 'settings.update':
+      settingsManager.update(msg.settings);
       break;
   }
 }

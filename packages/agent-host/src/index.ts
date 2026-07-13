@@ -1,21 +1,34 @@
 import { randomBytes } from 'node:crypto';
 import { builtinAdapters, type AgentAdapter } from '@moide/adapters';
-import { PROTOCOL_VERSION, type AdapterInfo } from '@moide/protocol';
+import { PROTOCOL_VERSION, type AdapterInfo, type AdapterLaunchOptions } from '@moide/protocol';
 import { ptyDriver } from './backends/pty.js';
 import { detectTmux, tmuxDriver } from './backends/tmux.js';
 import { removeDaemonInfo, writeDaemonInfo } from './config.js';
 import { ProjectManager } from './project-manager.js';
 import { startServer } from './server.js';
 import { SessionManager, type Subscriber } from './session-manager.js';
+import { SettingsManager } from './settings-manager.js';
 import { WorkspaceManager } from './workspace-manager.js';
 
 const DAEMON_VERSION = '0.1.0';
+/** How often the auto-sync timer wakes up to check whether a sweep is due —
+ * NOT the sync cadence itself (that's `Settings.git.autoSyncIntervalMinutes`,
+ * user-configurable). A short, fixed tick keeps the "did settings just turn
+ * this on/change the interval" check cheap and immediate, without needing to
+ * reschedule a timer whenever settings change. */
+const AUTO_SYNC_TICK_MS = 60_000;
 
 async function detectAdapters(adapters: AgentAdapter[]): Promise<AdapterInfo[]> {
   return Promise.all(
     adapters.map(async (adapter) => {
       const detection = await adapter.detect();
-      return { id: adapter.id, label: adapter.label, ...detection };
+      return {
+        id: adapter.id,
+        label: adapter.label,
+        ...detection,
+        settingsFields: adapter.settingsFields ?? [],
+        docsUrl: adapter.docsUrl ?? null,
+      };
     }),
   );
 }
@@ -33,8 +46,21 @@ async function main(): Promise<void> {
 
   // broadcast é preenchido depois que o servidor sobe (referência mutável).
   let broadcast: Subscriber = () => {};
-  const manager = new SessionManager(driver, adapterMap, (msg) => broadcast(msg));
-  const workspaceManager = new WorkspaceManager(manager, adapterMap, (msg) => broadcast(msg));
+  const settingsManager = new SettingsManager((msg) => broadcast(msg));
+  const getAdapterLaunchOptions = (adapterId: string): AdapterLaunchOptions =>
+    settingsManager.get().adapterLaunchOptions[adapterId] ?? { options: {}, extraArgs: [] };
+  const manager = new SessionManager(
+    driver,
+    adapterMap,
+    (msg) => broadcast(msg),
+    getAdapterLaunchOptions,
+  );
+  const workspaceManager = new WorkspaceManager(
+    manager,
+    adapterMap,
+    (msg) => broadcast(msg),
+    () => settingsManager.get().git,
+  );
   const projectManager = new ProjectManager(
     (repoPath) => workspaceManager.list().some((w) => w.repoPath === repoPath),
     (msg) => broadcast(msg),
@@ -54,6 +80,7 @@ async function main(): Promise<void> {
     manager,
     workspaceManager,
     projectManager,
+    settingsManager,
   }));
   broadcast = server.broadcast;
 
@@ -75,8 +102,23 @@ async function main(): Promise<void> {
     );
   }
 
+  // Auto-sync sweep: fires at most once per configured interval, checked on
+  // a fixed short tick rather than a rescheduled timer (see
+  // `AUTO_SYNC_TICK_MS`) — simplest way to react to the interval changing
+  // (or turning on/off) in Settings without any cross-module event wiring.
+  let lastAutoSyncAt = 0;
+  const autoSyncTimer = setInterval(() => {
+    const minutes = settingsManager.get().git.autoSyncIntervalMinutes;
+    if (!minutes) return;
+    const dueAt = lastAutoSyncAt + minutes * 60_000;
+    if (Date.now() < dueAt) return;
+    lastAutoSyncAt = Date.now();
+    workspaceManager.autoSyncAll().catch((err) => console.error('[agent-host] auto-sync sweep failed:', err));
+  }, AUTO_SYNC_TICK_MS);
+
   const shutdown = (signal: string) => {
     console.log(`[agent-host] ${signal} — encerrando sessões...`);
+    clearInterval(autoSyncTimer);
     manager.disposeAll();
     server.close();
     removeDaemonInfo();

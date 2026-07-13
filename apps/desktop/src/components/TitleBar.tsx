@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { APP_DISPLAY_NAME } from '@moide/protocol';
+import { Logo } from './Logo';
 import { isTauriEnv } from '../lib/daemon';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSidebar } from './ui/sidebar';
@@ -157,10 +158,13 @@ export function TitleBar() {
         </>
       )}
       <span
-        className="absolute left-1/2 top-1/2 max-w-[50%] -translate-x-1/2 -translate-y-1/2 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-medium text-muted-foreground"
+        className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center"
         data-tauri-drag-region
+        role="img"
+        aria-label={APP_DISPLAY_NAME}
+        title={APP_DISPLAY_NAME}
       >
-        {APP_DISPLAY_NAME}
+        <Logo className="size-[18px]" />
       </span>
     </div>
   );
