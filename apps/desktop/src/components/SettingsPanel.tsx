@@ -135,6 +135,7 @@ export function SettingsPanel({
               <button
                 key={id}
                 type="button"
+                data-tour={`settings.section-${id}`}
                 className={cn(navItemClass, section === id && 'bg-sidebar-accent text-foreground')}
                 onClick={() => setSection(id)}
               >
@@ -142,10 +143,11 @@ export function SettingsPanel({
                 {t(`settings.section.${id}`)}
               </button>
             ))}
-            {adaptersWithSettings.map((adapter) => (
+            {adaptersWithSettings.map((adapter, index) => (
               <button
                 key={adapter.id}
                 type="button"
+                data-tour={index === 0 ? 'settings.section-adapters' : undefined}
                 className={cn(navItemClass, section === adapter.id && 'bg-sidebar-accent text-foreground')}
                 onClick={() => setSection(adapter.id)}
               >

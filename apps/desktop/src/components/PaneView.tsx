@@ -121,6 +121,7 @@ function LeafPaneView({
     <>
       <Button
         type="button"
+        data-tour="pane.split"
         variant="ghost"
         size="icon-xs"
         className="rounded-sm text-muted-foreground hover:bg-card hover:text-foreground dark:hover:bg-card"
@@ -148,6 +149,7 @@ function LeafPaneView({
       {multiplePanes ? (
         <Button
           type="button"
+          data-tour="pane.close"
           variant="ghost"
           size="icon-xs"
           className="rounded-sm text-muted-foreground hover:bg-card hover:text-foreground dark:hover:bg-card"
@@ -167,6 +169,7 @@ function LeafPaneView({
 
   return (
     <div
+      data-tour="pane.area"
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onMouseDownCapture={() => onFocus(node.id)}
       onDragOver={(e) => {
