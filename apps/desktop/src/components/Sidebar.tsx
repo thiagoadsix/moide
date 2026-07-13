@@ -424,6 +424,19 @@ export function Sidebar(props: Props) {
    * this dialog instead of calling onRemoveWorkspace directly. */
   const [confirmRemoveWorkspace, setConfirmRemoveWorkspace] = useState<WorkspaceInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The tour engine opens/closes Settings imperatively (e.g. the settings tour
+  // starts with the panel closed). It lives in App, above this state, so it
+  // reaches it through window events rather than a threaded prop.
+  useEffect(() => {
+    const open = () => setSettingsOpen(true);
+    const close = () => setSettingsOpen(false);
+    window.addEventListener('moide:tour-open-settings', open);
+    window.addEventListener('moide:tour-close-settings', close);
+    return () => {
+      window.removeEventListener('moide:tour-open-settings', open);
+      window.removeEventListener('moide:tour-close-settings', close);
+    };
+  }, []);
   /** Session id currently showing the inline rename `<input>` in place of
    * its title — Claude Code sessions only, see `Props.onRenameSession`. */
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -1076,6 +1089,7 @@ export function Sidebar(props: Props) {
                 ) : (
                   <button
                     type="button"
+                    data-tour="sidebar.adapter-picker"
                     className="cursor-pointer border-0 bg-transparent py-[3px] text-xs text-dim hover:text-foreground"
                     onClick={() => {
                       if (availableAdapters.length === 1) {
@@ -1124,6 +1138,7 @@ export function Sidebar(props: Props) {
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
+                  data-tour="sidebar.new-workspace"
                   className={navItemBase}
                   onClick={openNewWorkspaceDialog}
                   onMouseEnter={() => newWorkspacePlusRef.current?.startAnimation()}
@@ -1152,7 +1167,7 @@ export function Sidebar(props: Props) {
               <span>{t('workspace.projects.label')}</span>
             </SidebarGroupLabel>
 
-            <SidebarMenu className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
+            <SidebarMenu data-tour="sidebar.session-list" className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
               {projects.length === 0 ? (
                 <li className="px-2 py-1 text-[12.5px] text-muted-foreground">{t('workspace.list.empty')}</li>
               ) : (
@@ -1281,6 +1296,7 @@ export function Sidebar(props: Props) {
 
           <Button
             type="button"
+            data-tour="sidebar.settings"
             variant="ghost"
             className="w-full justify-start gap-2"
             onClick={() => setSettingsOpen(true)}

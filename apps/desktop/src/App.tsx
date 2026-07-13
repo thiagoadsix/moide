@@ -34,6 +34,10 @@ import {
 } from './lib/pane-tree';
 import { useI18n } from './i18n/I18nProvider';
 import { shellSingleQuote } from './lib/utils';
+import { TourProvider } from './tours/TourProvider';
+import { TourOverlay } from './tours/TourOverlay';
+import { tours } from './tours/definitions';
+import type { TourActions } from './tours/types';
 
 /** Files bigger than this are rejected before ever reading their bytes —
  * matches `MAX_DROP_FILE_BYTES` in the daemon's `SessionManager.dropFile`,
@@ -113,7 +117,12 @@ export default function App() {
     adapterLaunchOptions: {},
     worktreeSetup: [],
     setupTrust: {},
+    onboarding: { completedTours: {} },
   });
+  /** Tour completions applied locally, kept so a completion that never reached
+   * the daemon (socket down at the time) can be re-sent on the next `hello`
+   * instead of being reverted to the server's older copy. */
+  const locallyCompletedTours = useRef<Record<string, number>>({});
 
   const refreshWorkspaces = () => {
     client.send({ type: 'workspace.list', requestId: crypto.randomUUID() });
@@ -129,6 +138,27 @@ export default function App() {
           setWorkspaces(msg.workspaces);
           setProjects(msg.projects);
           setSettings(msg.settings);
+          // Re-apply tour completions the daemon never received (e.g. the tour
+          // was finished while the socket was down) — otherwise this `hello`
+          // would silently revert them to the server's older copy.
+          {
+            const serverDone = msg.settings.onboarding.completedTours;
+            const local = locallyCompletedTours.current;
+            const merged = { ...serverDone };
+            let changed = false;
+            for (const [id, version] of Object.entries(local)) {
+              if ((serverDone[id] ?? -1) < version) {
+                merged[id] = version;
+                changed = true;
+              }
+            }
+            if (changed) {
+              client.send({
+                type: 'settings.update',
+                settings: { ...msg.settings, onboarding: { completedTours: merged } },
+              });
+            }
+          }
           refreshWorkspaces();
           break;
         case 'session.updated':
@@ -456,6 +486,28 @@ export default function App() {
     client.send({ type: 'settings.update', settings: { ...settings, ...patch } });
   };
 
+  /** Imperative hooks the tour engine uses to drive UI that lives deeper in
+   * the tree (the Settings panel state is owned by `Sidebar`, which listens
+   * for these events). */
+  const tourActions = useMemo<TourActions>(
+    () => ({
+      openSettings: () => window.dispatchEvent(new CustomEvent('moide:tour-open-settings')),
+      closeSettings: () => window.dispatchEvent(new CustomEvent('moide:tour-close-settings')),
+    }),
+    [],
+  );
+
+  /** Persist a finished/skipped tour as `{ tourId: version }`; the local
+   * record backs the `hello` reconciliation above. */
+  const completeTour = (tourId: string, version: number) => {
+    locallyCompletedTours.current = { ...locallyCompletedTours.current, [tourId]: version };
+    updateSettings({
+      onboarding: {
+        completedTours: { ...settings.onboarding.completedTours, [tourId]: version },
+      },
+    });
+  };
+
   // The sidebar highlights whichever session is showing in the *focused*
   // pane — with no splits that's just the one pane there is.
   const focusedPane = findPane(paneTree, focusedPaneId);
@@ -468,6 +520,12 @@ export default function App() {
 
   return (
     <TooltipProvider>
+      <TourProvider
+        tours={tours}
+        completedTours={settings.onboarding.completedTours}
+        onComplete={completeTour}
+        actions={tourActions}
+      >
       <SidebarProvider
         className="h-full w-full flex-col overflow-hidden rounded-[12px] bg-background"
         style={{ '--sidebar-width': '300px' } as React.CSSProperties}
@@ -541,6 +599,8 @@ export default function App() {
           </main>
         </div>
       </SidebarProvider>
+        <TourOverlay />
+      </TourProvider>
     </TooltipProvider>
   );
 }
