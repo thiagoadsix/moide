@@ -113,6 +113,14 @@ body {
   }
 }
 
+/* Left-edge liveness bar for sidebar branch/session rows (see Sidebar.tsx) —
+ * a bare opacity pulse, since the bar carries no box-shadow of its own. */
+@keyframes rail-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
 @keyframes i18n-fade-in {
   from {
     opacity: 0;

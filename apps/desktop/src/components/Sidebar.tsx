@@ -170,6 +170,30 @@ function adapterIcon(adapterId: string) {
   return adapterId === 'claude-code' ? Sparkles : SquareTerminal;
 }
 
+/** Short lowercase tag for a session row's right edge (e.g. "claude",
+ * "shell") — the first word of the adapter's label, so a brand-new adapter
+ * needs no mapping here. Falls back to the raw id when it's not in the list.
+ * The row's own status lives in the left-edge rail; this only names its kind. */
+function adapterTag(adapters: AdapterInfo[], adapterId: string): string {
+  const label = adapters.find((a) => a.id === adapterId)?.label ?? adapterId;
+  return label.split(/\s+/)[0].toLowerCase();
+}
+
+/** Left-edge liveness rail shared by branch and session rows — replaces the
+ * old inline `Lamp` square. Bright + slowly pulsing while running, dim when
+ * exited; positioned absolutely so it never shifts the row's text column.
+ * The host row must be `relative`. */
+const railClass = (running: boolean) =>
+  cn(
+    'relative before:absolute before:left-[3px] before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:content-[\'\']',
+    running
+      ? 'before:bg-foreground before:animate-[rail-pulse_2.4s_ease-in-out_infinite] before:motion-reduce:animate-none'
+      : 'before:bg-dim',
+  );
+/** The right-edge adapter tag — quiet mono, a touch dimmer when exited. */
+const adapterTagClass = (running: boolean) =>
+  cn('flex-none font-mono text-[10px] tracking-[0.03em]', running ? 'text-dim' : 'text-dim/70');
+
 /** Default new-branch suggestion — `feat/<random-name>`, same
  * adjective-noun generator as session naming, so a new workspace never
  * requires typing a branch name by hand (editable, with a shuffle button,
@@ -709,6 +733,7 @@ export function Sidebar(props: Props) {
           title={ws.branch}
           className={cn(
             'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border border-transparent px-2 py-1.5',
+            railClass(running),
             isRowSelected ? 'border-border bg-sidebar-accent' : 'hover:bg-sidebar-accent',
           )}
           onClick={rowClick}
@@ -732,7 +757,6 @@ export function Sidebar(props: Props) {
               ↳
             </span>
           ) : null}
-          <Lamp status={running ? 'running' : 'exited'} />
           <span className={sessionTitleClass}>{ws.branch}</span>
 
           {ws.rebasing ? (
@@ -871,6 +895,7 @@ export function Sidebar(props: Props) {
                       draggable={!isRenaming}
                       className={cn(
                         'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border px-2 py-1 text-[12.5px]',
+                        railClass(session.status === 'running'),
                         sessionInSplit
                           ? 'border-dashed border-dim'
                           : sessionSelected
@@ -890,7 +915,6 @@ export function Sidebar(props: Props) {
                       }}
                       onDragEnd={() => setDraggingSessionId(null)}
                     >
-                      <Lamp status={session.status === 'running' ? 'running' : 'exited'} />
                       {isRenaming ? (
                         <Input
                           ref={renameInputRef}
@@ -904,6 +928,14 @@ export function Sidebar(props: Props) {
                       ) : (
                         <span className={sessionTitleClass}>{session.title}</span>
                       )}
+                      {!isRenaming ? (
+                        <span
+                          className={adapterTagClass(session.status === 'running')}
+                          title={session.adapterId}
+                        >
+                          {adapterTag(props.adapters, session.adapterId)}
+                        </span>
+                      ) : null}
                       {!isRenaming && canRename ? (
                         <Button
                           type="button"

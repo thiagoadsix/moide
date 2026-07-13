@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sidebar status — 3. Ring dot</title>
+<link rel="stylesheet" href="_base.css" />
+<style>
+  /* Approach 3: smallest change. Keep an inline mark but make it a circle that
+   * reads as a state, not a decorative square:
+   *   running -> filled dot, soft pulsing halo
+   *   exited  -> hollow ring (present but clearly "off")
+   * A one-letter mono monogram in front names the adapter (C / $ / branch). */
+  .mono {
+    font-family: var(--mono); font-size: 11px; color: var(--dim);
+    width: 12px; text-align: center; flex: none;
+  }
+  .row.running .mono { color: var(--muted); }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: none; margin-right: 8px;
+  }
+  .dot.running {
+    background: var(--text);
+    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--text) 40%, transparent);
+    animation: lamp-pulse 2.4s ease-in-out infinite;
+  }
+  .dot.exited {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--dim);
+  }
+</style>
+</head>
+<body>
+<h1>3 · Ring dot + monogram</h1>
+<p class="lede">The lightest touch. Keep an inline status mark, but swap the square
+for a <b>circle that means something</b>: a filled, haloed dot while running, a hollow
+ring when exited — "present but off" reads instantly. A single mono character ahead of
+it (<b>C</b> for Claude, <b>$</b> for shell) names the adapter without a full icon.</p>
+
+<div class="nav">
+  <a href="index.html">← all approaches</a>
+  <a href="1-adapter-glyph.html">1 · glyph</a>
+  <a href="2-status-rail.html">2 · rail</a>
+  <a href="3-ring-dot.html">3 · ring dot</a>
+</div>
+
+<div class="stage">
+  <!-- CURRENT -->
+  <div class="col">
+    <p class="col-label now">current — square lamp</p>
+    <div class="sidebar">
+      <div class="group-label">Projects</div>
+      <div class="project">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        moIDE
+      </div>
+      <div class="row branch selected">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+        <span class="lamp running"></span>
+        <span class="title">feat/golden-reef</span>
+        <span class="badge">↑2</span>
+      </div>
+      <div class="row session selected">
+        <span class="lamp running"></span><span class="title">claude</span>
+      </div>
+      <div class="row session exited">
+        <span class="lamp exited"></span><span class="title">zsh</span>
+      </div>
+      <div class="row branch">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+        <span class="lamp exited"></span>
+        <span class="title">feat/tidal-pool</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- PROPOSED -->
+  <div class="col">
+    <p class="col-label new">proposed — ring dot + monogram</p>
+    <div class="sidebar">
+      <div class="group-label">Projects</div>
+      <div class="project">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        moIDE
+      </div>
+      <div class="row branch running selected">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+        <span class="mono">⎇</span>
+        <span class="dot running"></span>
+        <span class="title">feat/golden-reef</span>
+        <span class="badge">↑2</span>
+      </div>
+      <div class="row session running selected">
+        <span class="mono">C</span><span class="dot running"></span><span class="title">claude</span>
+      </div>
+      <div class="row session exited">
+        <span class="mono">$</span><span class="dot exited"></span><span class="title">zsh</span>
+      </div>
+      <div class="row branch exited">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+        <span class="mono">⎇</span>
+        <span class="dot exited"></span>
+        <span class="title">feat/tidal-pool</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>Trade-offs</h2>
+  <ul>
+    <li><b>Pro</b> — smallest departure from today; same footprint, drop-in for the current <code>Lamp</code>.</li>
+    <li><b>Pro</b> — hollow-vs-filled is a stronger on/off signal than dim-vs-bright of the same shape.</li>
+    <li><b>Con</b> — a mono monogram + dot is two marks where the glyph approach uses one.</li>
+    <li><b>Con</b> — single letters get ambiguous as adapters grow (Codex vs Claude both "C").</li>
+  </ul>
+</div>
+</body>
+</html>

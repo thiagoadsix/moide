@@ -1,0 +1,116 @@
+/* Shared look for the sidebar-status mockups — mirrors apps/desktop/src/styles.css
+ * (dark neutral theme, grayscale-only, color reserved for destructive). */
+:root {
+  --page-bg: #0a0a0b;
+  --bg: #18181a;
+  --bg-raised: #1e1e21;
+  --bg-inset: #131315;
+  --line: #2c2c30;
+  --text: #e8e8ea;
+  --muted: #8a8a90;
+  --dim: #5a5a60;
+  --danger: #c25b5b;
+  --sidebar-accent: #232327;
+  --mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --ui: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--page-bg);
+  color: var(--text);
+  font-family: var(--ui);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  padding: 32px;
+  line-height: 1.4;
+}
+
+h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+.lede { color: var(--muted); font-size: 13px; margin: 0 0 24px; max-width: 720px; }
+a { color: var(--text); }
+
+.stage {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.col { flex: 1 1 300px; min-width: 300px; max-width: 380px; }
+.col-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin: 0 0 10px;
+}
+.col-label.now { color: var(--dim); }
+.col-label.new { color: var(--text); }
+
+/* Floating inset sidebar card */
+.sidebar {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 10px;
+  box-shadow: 0 8px 30px rgba(0,0,0,0.35);
+}
+.group-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dim);
+  padding: 4px 8px 6px;
+}
+.project {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; color: var(--muted);
+  font-size: 12px; font-weight: 600;
+}
+.project svg { width: 13px; height: 13px; opacity: 0.7; }
+
+/* Row primitives */
+.row {
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 8px; border-radius: 6px;
+  border: 1px solid transparent;
+  position: relative;
+  cursor: default;
+}
+.row.branch { font-size: 13px; }
+.row.session { font-size: 12.5px; margin-left: 14px; }
+.row.selected { background: var(--sidebar-accent); border-color: var(--line); }
+.row .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.exited .title { color: var(--muted); }
+.row .actions { display: flex; gap: 2px; opacity: 0; }
+.row:hover .actions { opacity: 1; }
+.iconbtn {
+  width: 20px; height: 20px; display: grid; place-items: center;
+  border-radius: 5px; color: var(--dim); border: 0; background: transparent;
+}
+.iconbtn svg { width: 12px; height: 12px; }
+.chev { width: 14px; height: 14px; color: var(--dim); flex: none; }
+.badge {
+  font-family: var(--mono); font-size: 10px; color: var(--muted);
+  background: var(--bg-raised); border-radius: 4px; padding: 1px 4px; flex: none;
+}
+
+/* The CURRENT square lamp */
+.lamp {
+  width: 9px; height: 9px; border-radius: 2px; flex: none; margin-right: 8px;
+}
+.lamp.running { background: var(--text); box-shadow: 0 0 6px 1px color-mix(in srgb, var(--text) 40%, transparent); animation: lamp-pulse 2.4s ease-in-out infinite; }
+.lamp.exited { background: var(--dim); }
+@keyframes lamp-pulse { 50% { box-shadow: 0 0 2px 0 transparent; opacity: 0.6; } }
+
+.notes { margin-top: 22px; max-width: 760px; }
+.notes h2 { font-size: 13px; margin: 0 0 6px; }
+.notes ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.notes li { margin: 3px 0; }
+.notes b { color: var(--text); font-weight: 600; }
+.nav { margin-bottom: 22px; font-size: 12px; }
+.nav a { color: var(--muted); margin-right: 14px; text-decoration: none; }
+.nav a:hover { color: var(--text); }
