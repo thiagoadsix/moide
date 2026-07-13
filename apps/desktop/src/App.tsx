@@ -36,6 +36,7 @@ import { useI18n } from './i18n/I18nProvider';
 import { shellSingleQuote } from './lib/utils';
 import { TourProvider } from './tours/TourProvider';
 import { TourOverlay } from './tours/TourOverlay';
+import { WelcomeDialog } from './tours/WelcomeDialog';
 import { tours } from './tours/definitions';
 import type { TourActions } from './tours/types';
 
@@ -600,6 +601,7 @@ export default function App() {
         </div>
       </SidebarProvider>
         <TourOverlay />
+        <WelcomeDialog ready={connState === 'connected'} />
       </TourProvider>
     </TooltipProvider>
   );

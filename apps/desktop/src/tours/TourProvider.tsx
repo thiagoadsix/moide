@@ -33,6 +33,9 @@ interface TourContextValue {
   next: () => void;
   prev: () => void;
   skip: () => void;
+  // Mark a tour completed WITHOUT running it (e.g. "Pular" on the welcome
+  // dialog, or dismissing a contextual offer).
+  dismiss: (tourId: string) => void;
   isCompleted: (tourId: string) => boolean;
 }
 
@@ -129,9 +132,17 @@ export function TourProvider({
     setStepIndex(0);
   }, [activeTour, onComplete]);
 
+  const dismiss = useCallback(
+    (tourId: string) => {
+      const def = tours.find((t) => t.id === tourId);
+      if (def) onComplete(def.id, def.version);
+    },
+    [tours, onComplete],
+  );
+
   const value = useMemo<TourContextValue>(
-    () => ({ activeTour, stepIndex, actions, start, next, prev, skip, isCompleted }),
-    [activeTour, stepIndex, actions, start, next, prev, skip, isCompleted],
+    () => ({ activeTour, stepIndex, actions, start, next, prev, skip, dismiss, isCompleted }),
+    [activeTour, stepIndex, actions, start, next, prev, skip, dismiss, isCompleted],
   );
 
   return <TourContext.Provider value={value}>{children}</TourContext.Provider>;
