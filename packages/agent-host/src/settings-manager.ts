@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   adapterLaunchOptions: {},
   worktreeSetup: [],
   setupTrust: {},
+  onboarding: { completedTours: {} },
 };
 
 /**
