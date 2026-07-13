@@ -11,9 +11,17 @@ include!(concat!(env!("OUT_DIR"), "/app_config.rs"));
 /// already camelCase (written by Node), so we pass it through as raw JSON.
 #[tauri::command]
 fn daemon_info() -> Result<Value, String> {
+    // `MOIDE_DIR_NAME` isolates a git-worktree dev instance into its own
+    // config dir. Read at runtime (not compile time) so the same binary works
+    // for any worktree; must match packages/agent-host/src/config.ts, which
+    // reads the same var when writing daemon.json. Empty -> the base app name.
+    let dir_name = std::env::var("MOIDE_DIR_NAME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| APP_DIR_NAME.to_string());
     let path = dirs::config_dir()
         .ok_or_else(|| "OS config directory not found".to_string())?
-        .join(APP_DIR_NAME)
+        .join(&dir_name)
         .join("daemon.json");
 
     let raw = fs::read_to_string(&path)

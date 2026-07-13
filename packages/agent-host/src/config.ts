@@ -12,13 +12,18 @@ import { APP_DIR_NAME, DAEMON_INFO_FILE, type DaemonInfo } from '@moide/protocol
  */
 export function configDir(): string {
   const home = os.homedir();
+  // `MOIDE_DIR_NAME` isolates a git-worktree dev instance into its own config
+  // dir (own daemon.json + state) so several instances coexist. Set by
+  // scripts/dev-instance.sh; the Rust side (daemon_info) honors the same var
+  // so both agree on where daemon.json lives. Empty -> the base app name.
+  const dirName = process.env.MOIDE_DIR_NAME?.trim() || APP_DIR_NAME;
   if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), APP_DIR_NAME);
+    return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), dirName);
   }
   if (process.platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', APP_DIR_NAME);
+    return path.join(home, 'Library', 'Application Support', dirName);
   }
-  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), APP_DIR_NAME);
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), dirName);
 }
 
 export function daemonInfoPath(): string {

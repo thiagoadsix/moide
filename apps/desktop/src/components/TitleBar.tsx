@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { APP_DISPLAY_NAME } from '@moide/protocol';
 import { Logo } from './Logo';
+import { INSTANCE_TAG, INSTANCE_COLOR } from '../lib/instance';
 import { isTauriEnv } from '../lib/daemon';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSidebar } from './ui/sidebar';
@@ -161,10 +162,18 @@ export function TitleBar() {
         className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center"
         data-tauri-drag-region
         role="img"
-        aria-label={APP_DISPLAY_NAME}
-        title={APP_DISPLAY_NAME}
+        aria-label={INSTANCE_TAG ? `${APP_DISPLAY_NAME} · ${INSTANCE_TAG}` : APP_DISPLAY_NAME}
+        title={INSTANCE_TAG ? `${APP_DISPLAY_NAME} · ${INSTANCE_TAG}` : APP_DISPLAY_NAME}
       >
-        <Logo className="size-[18px]" />
+        <Logo className="size-[18px]" color={INSTANCE_COLOR || undefined} />
+        {INSTANCE_TAG ? (
+          <span
+            className="ml-1.5 rounded-full px-1.5 py-px text-[10px] font-semibold uppercase leading-none tracking-wide text-white"
+            style={INSTANCE_COLOR ? { backgroundColor: INSTANCE_COLOR } : undefined}
+          >
+            {INSTANCE_TAG}
+          </span>
+        ) : null}
       </span>
     </div>
   );
