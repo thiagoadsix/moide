@@ -55,13 +55,22 @@ async function main(): Promise<void> {
     (msg) => broadcast(msg),
     getAdapterLaunchOptions,
   );
+  // `projectManager` is referenced by two of `workspaceManager`'s callbacks
+  // below but constructed after it — the callbacks only run at request time
+  // (workspace create/resolve), long after both exist, so the forward
+  // reference is safe (declared with `let` + assigned just below).
+  let projectManager: ProjectManager;
   const workspaceManager = new WorkspaceManager(
     manager,
     adapterMap,
     (msg) => broadcast(msg),
     () => settingsManager.get().git,
+    () => settingsManager.get().worktreeSetup,
+    (repoPath) => projectManager.getSetup(repoPath),
+    (repoPath) => settingsManager.isRepoTrusted(repoPath),
+    (repoPath) => settingsManager.trustRepo(repoPath),
   );
-  const projectManager = new ProjectManager(
+  projectManager = new ProjectManager(
     (repoPath) => workspaceManager.list().some((w) => w.repoPath === repoPath),
     (msg) => broadcast(msg),
   );

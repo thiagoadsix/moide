@@ -125,6 +125,62 @@ export class SessionManager {
     return info;
   }
 
+  /** Spawns a raw command as a fully-tracked streaming session, bypassing
+   * `adapter.launch` entirely — used for worktree setup scripts, which run
+   * an arbitrary `bash -lc '…'` rather than an agent. Reuses `register()`
+   * so buffering, replay-on-attach, title-watching and the `session.exit`
+   * broadcast all behave identically to a normal session. Returns the
+   * `SessionInfo` plus `exited`, a promise resolving with the process exit
+   * code when it finishes (so the caller can decide whether to launch the
+   * agent next). `adapterId` is metadata only (grouping/label) — no adapter
+   * is looked up. */
+  spawnCommand(opts: {
+    command: string;
+    args: string[];
+    cwd: string;
+    env?: Record<string, string>;
+    title: string;
+    adapterId: string;
+    cols: number;
+    rows: number;
+  }): { info: SessionInfo; exited: Promise<number | null> } {
+    const session = this.driver.spawn({
+      command: opts.command,
+      args: opts.args,
+      cwd: opts.cwd,
+      env: buildEnv(opts.env),
+      cols: opts.cols,
+      rows: opts.rows,
+    });
+
+    const id = randomUUID();
+    const info: SessionInfo = {
+      id,
+      title: opts.title,
+      adapterId: opts.adapterId,
+      cwd: opts.cwd,
+      command: [opts.command, ...opts.args].join(' '),
+      backend: this.driver.id,
+      status: 'running',
+      exitCode: null,
+      createdAt: Date.now(),
+    };
+
+    this.register(id, info, session);
+
+    const managed = this.sessions.get(id)!;
+    const exited = new Promise<number | null>((resolve) => {
+      // A session that somehow already exited (shouldn't happen right after
+      // spawn, but guard anyway) resolves immediately rather than hanging.
+      if (managed.info.status === 'exited') {
+        resolve(managed.info.exitCode);
+        return;
+      }
+      managed.exitWaiters.add(() => resolve(managed.info.exitCode));
+    });
+    return { info, exited };
+  }
+
   /** Restores tmux-backed sessions a *previous* daemon process left running
    * — the counterpart to `WorkspaceManager.init()`, called once from
    * `index.ts` before the server starts accepting connections. A no-op on

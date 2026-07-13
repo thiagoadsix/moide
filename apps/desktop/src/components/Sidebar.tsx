@@ -7,13 +7,14 @@ import {
   type ReactNode,
 } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { Settings as SettingsIcon, Sparkles, SquareTerminal } from 'lucide-react';
+import { Settings as SettingsIcon, Sparkles, SquareTerminal, Wrench } from 'lucide-react';
 import {
   APP_DIR_NAME,
   type AdapterInfo,
   type AppSettings,
   type ProjectInfo,
   type SessionInfo,
+  type SetupScript,
   type WorkspaceInfo,
 } from '@moide/protocol';
 import { isTauriEnv, type ConnState } from '../lib/daemon';
@@ -268,6 +269,9 @@ export interface CreateWorkspaceOpts {
   parentWorkspaceId?: string;
   adapterId: string;
   name?: string;
+  /** Trust this repo's committed `.moide/setup*` scripts (create dialog's
+   * "trust & run" checkbox) so they run alongside the typed-path scripts. */
+  trustRepoSetup?: boolean;
 }
 
 export interface CreateWorkspaceResult {
@@ -305,9 +309,20 @@ interface Props {
   /** Local branches of the currently-typed repo path, for the base-branch
    * datalist — refreshed as the user edits/browses to a repo. */
   branches: string[];
+  /** Setup scripts that would run for the repo currently typed in the create
+   * dialog (from `setup.resolve`) — shown as a transparency list, with a
+   * trust checkbox when committed scripts are being withheld. */
+  setupPreview: { scripts: SetupScript[]; hasUntrustedCommitted: boolean };
   settings: AppSettings;
   onSelect(sessionId: string): void;
   onCreateWorkspace(opts: CreateWorkspaceOpts): Promise<CreateWorkspaceResult>;
+  /** Asks the daemon to resolve which setup scripts would run for `repoPath`
+   * — reply lands in `setupPreview`. */
+  onResolveSetup(repoPath: string): void;
+  /** Re-runs setup scripts on a workspace (after a setup failure). */
+  onRunSetup(workspaceId: string): void;
+  /** Replaces a project's per-project setup script paths. */
+  onSetProjectSetup(projectId: string, scripts: string[]): void;
   /** Adds a session to an existing workspace — a workspace can have any
    * number of these running at once. */
   onCreateSession(cwd: string, adapterId: string, name?: string): void;
@@ -369,6 +384,14 @@ export function Sidebar(props: Props) {
   const [baseBranch, setBaseBranch] = useState('');
   const [adapterId, setAdapterId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /** Ticked when the create dialog shows committed (untrusted) setup scripts
+   * and the user opts to trust & run them — sent as `trustRepoSetup`. Reset
+   * whenever the target repo changes (trust is per-repo). */
+  const [trustSetup, setTrustSetup] = useState(false);
+  /** The project whose per-project setup scripts are being edited (its
+   * dialog is open while non-null), plus the working draft of its paths. */
+  const [setupProject, setSetupProject] = useState<ProjectInfo | null>(null);
+  const [setupDraft, setSetupDraft] = useState<string[]>([]);
   const [expandedConflicts, setExpandedConflicts] = useState<string | null>(null);
   /** Set by "New workspace from this branch" — while non-null, the form is
    * locked into creating a child of this workspace: base branch can't be
@@ -505,6 +528,17 @@ export function Sidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newWorkspaceDialogOpen, repoPath]);
 
+  // Resolve the setup-script preview for the chosen repo (same debounce as
+  // the branch lookup). Trust is per-repo, so a repo change resets the
+  // "trust & run committed scripts" checkbox back to off.
+  useEffect(() => {
+    setTrustSetup(false);
+    if (!newWorkspaceDialogOpen || !repoPath.trim()) return;
+    const timer = setTimeout(() => props.onResolveSetup(repoPath.trim()), 400);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newWorkspaceDialogOpen, repoPath]);
+
   /** Auto-selects the project the embedded "add new project" compose form
    * (inside the New Workspace dialog's step 1) just created, once it shows
    * up in `props.projects` — matched by id against the snapshot taken at
@@ -581,6 +615,24 @@ export function Sidebar(props: Props) {
     setNewWorkspaceDialogOpen(true);
   };
 
+  /** Opens the per-project setup-scripts editor, seeding the draft from the
+   * project's stored paths (one blank row when it has none, so there's
+   * always something to type into). */
+  const openProjectSetup = (project: ProjectInfo) => {
+    setSetupProject(project);
+    setSetupDraft(project.setupScripts.length > 0 ? [...project.setupScripts] : ['']);
+  };
+
+  /** Persists the edited paths (blank rows trimmed out) and closes. */
+  const saveProjectSetup = () => {
+    if (!setupProject) return;
+    props.onSetProjectSetup(
+      setupProject.id,
+      setupDraft.map((s) => s.trim()).filter(Boolean),
+    );
+    setSetupProject(null);
+  };
+
   const finishCreateWorkspace = async (opts: Omit<CreateWorkspaceOpts, 'name'>, name: string) => {
     setSubmitting(true);
     const result = await props.onCreateWorkspace({ ...opts, name });
@@ -610,6 +662,7 @@ export function Sidebar(props: Props) {
       baseBranch: baseBranch.trim(),
       parentWorkspaceId: branchOffParent?.id,
       adapterId,
+      trustRepoSetup: props.setupPreview.hasUntrustedCommitted ? trustSetup : undefined,
     };
     if (isAutoNamingEnabled()) {
       finishCreateWorkspace(opts, generateRandomName());
@@ -829,6 +882,19 @@ export function Sidebar(props: Props) {
             onMouseLeave={() => syncIconHandle?.stopAnimation()}
           >
             <RefreshCwIcon ref={(handle) => { syncIconHandle = handle; }} size={12} />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className={rowXClass(isRowSelected)}
+            title={t('workspace.action.runSetup')}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onRunSetup(ws.id);
+            }}
+          >
+            <Wrench size={12} />
           </Button>
           <Button
             type="button"
@@ -1154,6 +1220,19 @@ export function Sidebar(props: Props) {
                               onMouseLeave={() => newFromProjectIconHandle?.stopAnimation()}
                             >
                               <PlusIcon ref={(handle) => { newFromProjectIconHandle = handle; }} size={12} />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className={rowXAlwaysVisibleClass}
+                              title={t('workspace.project.setup')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openProjectSetup(project);
+                              }}
+                            >
+                              <Wrench size={12} />
                             </Button>
                             <Button
                               type="button"
@@ -1600,6 +1679,37 @@ export function Sidebar(props: Props) {
                   </div>
                 </div>
 
+                {props.setupPreview.scripts.length > 0 || props.setupPreview.hasUntrustedCommitted ? (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label className={fieldLabelClass}>{t('workspace.form.setup.label')}</Label>
+                    {props.setupPreview.scripts.length > 0 ? (
+                      <ul className="flex min-w-0 list-none flex-col gap-1 rounded-sm border border-border bg-card p-2">
+                        {props.setupPreview.scripts.map((s) => (
+                          <li key={s.path} className="flex min-w-0 items-center gap-2">
+                            <span className="flex-none rounded-sm bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+                              {t(`workspace.form.setup.source.${s.source}`)}
+                            </span>
+                            <span className="truncate font-mono text-[11px]" title={s.path}>
+                              {s.path}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {props.setupPreview.hasUntrustedCommitted ? (
+                      <Label className="flex cursor-pointer items-start gap-2 rounded-sm border border-border bg-card p-2 text-[12px] font-normal text-muted-foreground">
+                        <Checkbox
+                          className="mt-0.5"
+                          checked={trustSetup}
+                          onCheckedChange={(checked) => setTrustSetup(checked === true)}
+                        />
+                        <span className="min-w-0">{t('workspace.form.setup.trust')}</span>
+                      </Label>
+                    ) : null}
+                    <p className={cn(hintClass, 'mx-0')}>{t('workspace.form.setup.hint')}</p>
+                  </div>
+                ) : null}
+
                 {lastErrorCode === 'not_a_repo' ? (
                   <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-card p-2">
                     <p className="m-0 text-xs text-muted-foreground">{t('workspace.form.notARepo')}</p>
@@ -1724,6 +1834,76 @@ export function Sidebar(props: Props) {
             </Button>
             <Button type="button" className="flex-1" onClick={confirmNaming}>
               {t('session.naming.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Per-project setup scripts editor — arbitrary paths (files or dirs)
+        * that run for every workspace created under this project, in addition
+        * to the global list and any committed `.moide/setup*` scripts. */}
+      <Dialog
+        open={setupProject !== null}
+        onOpenChange={(open) => {
+          if (!open) setSetupProject(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('workspace.project.setup')}</DialogTitle>
+            <DialogDescription>
+              {t('workspace.project.setupDescription', { name: setupProject?.name ?? '' })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex min-w-0 flex-col gap-2">
+            {setupDraft.map((value, i) => (
+              <div key={i} className="flex min-w-0 items-center gap-1.5">
+                <Input
+                  className="font-mono text-[12.5px]"
+                  value={value}
+                  placeholder={t('workspace.project.setupPlaceholder')}
+                  spellCheck={false}
+                  onChange={(e) =>
+                    setSetupDraft((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))
+                  }
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  title={t('workspace.project.setupRemove')}
+                  onClick={() =>
+                    setSetupDraft((prev) =>
+                      prev.length > 1 ? prev.filter((_, j) => j !== i) : [''],
+                    )
+                  }
+                >
+                  <XIcon size={13} />
+                </Button>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start gap-1.5"
+              onClick={() => setSetupDraft((prev) => [...prev, ''])}
+            >
+              <PlusIcon size={13} />
+              {t('workspace.project.setupAdd')}
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              className="flex-1 sm:flex-none"
+              onClick={() => setSetupProject(null)}
+            >
+              {t('workspace.form.cancel')}
+            </Button>
+            <Button type="button" className="flex-1 sm:flex-none" onClick={saveProjectSetup}>
+              {t('workspace.project.setupSave')}
             </Button>
           </DialogFooter>
         </DialogContent>

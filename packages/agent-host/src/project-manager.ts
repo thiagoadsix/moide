@@ -34,7 +34,13 @@ export class ProjectManager {
     // Drop pins whose repo no longer exists on disk — cheap fs check, no
     // git needed (a project doesn't require the repo to still be a valid
     // git repo, just present, since re-adding it later is one click away).
-    this.projects = new Map(loaded.filter((p) => fs.existsSync(p.repoPath)).map((p) => [p.id, p]));
+    // Normalize `setupScripts` for entries written before that field existed,
+    // so every in-memory `ProjectInfo` the daemon broadcasts is schema-valid.
+    this.projects = new Map(
+      loaded
+        .filter((p) => fs.existsSync(p.repoPath))
+        .map((p) => [p.id, { ...p, setupScripts: p.setupScripts ?? [] }]),
+    );
   }
 
   list(): ProjectInfo[] {
@@ -66,11 +72,33 @@ export class ProjectManager {
       id: randomUUID(),
       repoPath,
       name: repoPath.split(/[\\/]/).filter(Boolean).pop() ?? repoPath,
+      setupScripts: [],
       createdAt: Date.now(),
     };
     this.projects.set(project.id, project);
     this.persist();
     return project;
+  }
+
+  /** Per-project setup script paths for a repo, matched by canonical path —
+   * empty when the repo isn't pinned as a project. Consumed by
+   * `WorkspaceManager.resolveSetup`. */
+  getSetup(repoPath: string): string[] {
+    return this.findByRepoPath(repoPath)?.setupScripts ?? [];
+  }
+
+  /** Replaces a project's setup script paths and broadcasts `project.updated`
+   * (blank entries trimmed out). */
+  setSetup(projectId: string, scripts: string[]): void {
+    const project = this.projects.get(projectId);
+    if (!project) {
+      throw new ProjectError('project_not_found', `Project not found: ${projectId}`);
+    }
+    const cleaned = scripts.map((s) => s.trim()).filter(Boolean);
+    const updated: ProjectInfo = { ...project, setupScripts: cleaned };
+    this.projects.set(projectId, updated);
+    this.persist();
+    this.broadcastAll({ type: 'project.updated', project: updated });
   }
 
   /** Explicit "Add project" action — idempotent (returns the existing pin

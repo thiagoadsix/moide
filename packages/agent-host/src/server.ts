@@ -184,6 +184,7 @@ async function handle(
         parentWorkspaceId: msg.parentWorkspaceId,
         adapterId: msg.adapterId,
         name: msg.name,
+        trustRepoSetup: msg.trustRepoSetup,
         cols: msg.cols,
         rows: msg.rows,
       });
@@ -203,6 +204,19 @@ async function handle(
     case 'workspace.branches': {
       const branches = await workspaceManager.listBranches(msg.repoPath);
       send({ type: 'workspace.branches.result', requestId: msg.requestId, branches });
+      break;
+    }
+    case 'setup.resolve': {
+      const { scripts, hasUntrustedCommitted } = workspaceManager.previewSetup(msg.repoPath);
+      send({ type: 'setup.resolved', requestId: msg.requestId, scripts, hasUntrustedCommitted });
+      break;
+    }
+    case 'workspace.runSetup': {
+      const session = await workspaceManager.runSetup(msg.workspaceId, msg.cols, msg.rows);
+      // Surfaces the setup session in the requester's focused pane, same as a
+      // plain `session.create`; the agent (on success) arrives later via the
+      // broadcast `session.created` from `runSetupSession`.
+      send({ type: 'session.created', requestId: msg.requestId, session });
       break;
     }
     case 'workspace.initRepo': {
@@ -225,6 +239,9 @@ async function handle(
     }
     case 'project.remove':
       projectManager.remove(msg.projectId);
+      break;
+    case 'project.setSetup':
+      projectManager.setSetup(msg.projectId, msg.scripts);
       break;
     case 'settings.update':
       settingsManager.update(msg.settings);

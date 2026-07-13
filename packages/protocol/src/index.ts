@@ -23,6 +23,22 @@ export const DAEMON_INFO_FILE = 'daemon.json';
 export const SessionStatusSchema = z.enum(['running', 'exited']);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
+/** Where a resolved worktree setup script came from — drives the
+ * create-dialog's transparency list and the "untrusted, needs trust"
+ * gating (only `committed` scripts, which arrive via `git pull`, are
+ * gated; `global`/`project` paths were typed by the user, so they're
+ * trusted by provenance). See `WorkspaceManager.resolveSetup`. */
+export const SetupSourceSchema = z.enum(['global', 'project', 'committed']);
+export type SetupSource = z.infer<typeof SetupSourceSchema>;
+
+/** One resolved setup script — an absolute path plus which source list it
+ * came from. */
+export const SetupScriptSchema = z.object({
+  path: z.string(),
+  source: SetupSourceSchema,
+});
+export type SetupScript = z.infer<typeof SetupScriptSchema>;
+
 /** Turns a branch name into a filesystem-safe folder name (e.g.
  * `feature/login` -> `feature-login`) used both by the daemon (the sole
  * authority on where a worktree actually lives, under `.worktrees/`) and by
@@ -107,6 +123,12 @@ export const WorkspaceInfoSchema = z.object({
    * sidebar; not resolved against `baseBranch` (a workspace can be rebased
    * onto a different base than its creation parent over time). */
   parentWorkspaceId: z.string().nullable(),
+  /** The agent adapter this workspace was created for — recorded so the
+   * daemon can (re)launch that same agent after its setup scripts finish
+   * (initial create and the "Re-run setup" action). Empty string only for
+   * workspaces persisted before this field existed; callers fall back to a
+   * default agent then. */
+  adapterId: z.string().default(''),
   ahead: z.number().nullable(),
   behind: z.number().nullable(),
   dirty: z.boolean().nullable(),
@@ -126,6 +148,12 @@ export const ProjectInfoSchema = z.object({
   repoPath: z.string(),
   /** Auto-derived from the repo folder's basename — no rename UI (yet). */
   name: z.string(),
+  /** Per-project worktree setup script paths (files or directories) the user
+   * typed for this repo — trusted by provenance, run in addition to the
+   * global `worktreeSetup` list and any committed `.moide/setup*` scripts.
+   * `.default([])` keeps projects.json entries written before this existed
+   * parseable. */
+  setupScripts: z.array(z.string()).default([]),
   createdAt: z.number(),
 });
 export type ProjectInfo = z.infer<typeof ProjectInfoSchema>;
@@ -184,6 +212,19 @@ export const AppSettingsSchema = z.object({
    * a brand-new adapter needs no change here, just its own entry appearing
    * once the user configures it. */
   adapterLaunchOptions: z.record(z.string(), AdapterLaunchOptionsSchema),
+  /** Global worktree setup script paths (files or directories) run right
+   * after every `worktree add`, before the agent launches — arbitrary paths
+   * the user typed (e.g. `~/scripts/boot.sh`), so trusted by provenance. A
+   * directory expands to its sorted `*.sh` children. Runs before per-project
+   * (`ProjectInfo.setupScripts`) and committed (`.moide/setup*`) scripts.
+   * `.default([])` keeps older `settings.json` parseable. */
+  worktreeSetup: z.array(z.string()).default([]),
+  /** Per-repo trust decisions for *committed* setup scripts (`.moide/setup.d/*.sh`
+   * + `.moide/setup.sh`), keyed by the repo's canonical (realpath) path.
+   * Committed scripts arrive via `git pull`, so they only run once the user
+   * has explicitly trusted that repo (VS Code workspace-trust model). Typed
+   * paths are never gated. `.default({})` keeps older files parseable. */
+  setupTrust: z.record(z.string(), z.boolean()).default({}),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
@@ -270,10 +311,28 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     adapterId: z.string(),
     /** Name for the bundled initial session — see `session.create`'s `name`. */
     name: z.string().optional(),
+    /** Set when the create dialog's "trust & run committed scripts" checkbox
+     * is ticked — persists trust for this repo (see `AppSettings.setupTrust`)
+     * so its `.moide/setup*` scripts run now and on every future create. */
+    trustRepoSetup: z.boolean().optional(),
     cols: z.number().int().positive(),
     rows: z.number().int().positive(),
   }),
   z.object({ type: z.literal('workspace.list'), requestId: z.string() }),
+  /** Resolves which setup scripts would run for `repoPath` (given current
+   * trust), for the create dialog's transparency list + trust checkbox. */
+  z.object({ type: z.literal('setup.resolve'), requestId: z.string(), repoPath: z.string() }),
+  /** Re-runs worktree setup scripts on an existing workspace (the "Re-run
+   * setup" action offered after a setup script failed) — spawns a fresh
+   * setup session in its worktree and, on success, launches the workspace's
+   * agent. */
+  z.object({
+    type: z.literal('workspace.runSetup'),
+    requestId: z.string(),
+    workspaceId: z.string(),
+    cols: z.number().int().positive(),
+    rows: z.number().int().positive(),
+  }),
   /** Lists local branches of `repoPath`, for the base-branch picker in the
    * create-workspace form. */
   z.object({ type: z.literal('workspace.branches'), requestId: z.string(), repoPath: z.string() }),
@@ -291,6 +350,13 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   /** Blocked (see `workspace.remove.blocked`-style errors) while the project
    * still has any workspace — never cascades into deleting worktrees. */
   z.object({ type: z.literal('project.remove'), projectId: z.string() }),
+  /** Replaces a project's per-project setup script paths
+   * (`ProjectInfo.setupScripts`). Broadcasts `project.updated`. */
+  z.object({
+    type: z.literal('project.setSetup'),
+    projectId: z.string(),
+    scripts: z.array(z.string()),
+  }),
   /** Replaces the whole settings object — the client always sends its full,
    * locally-merged copy rather than a sparse patch, so there's no server-side
    * partial-merge to get wrong (a nested field like `claudeCode.extraArgs`
@@ -365,6 +431,15 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     requestId: z.string(),
     branches: z.array(z.string()),
   }),
+  /** Reply to `setup.resolve` — `scripts` is what would actually run (given
+   * current trust), `hasUntrustedCommitted` flags that committed scripts
+   * exist but are being withheld until the repo is trusted. */
+  z.object({
+    type: z.literal('setup.resolved'),
+    requestId: z.string(),
+    scripts: z.array(SetupScriptSchema),
+    hasUntrustedCommitted: z.boolean(),
+  }),
   z.object({
     type: z.literal('workspace.initRepo.result'),
     requestId: z.string(),
@@ -393,6 +468,9 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     requestId: z.string().optional(),
     project: ProjectInfoSchema,
   }),
+  /** Broadcast whenever a project's stored data changes (e.g. its
+   * `setupScripts` were edited). */
+  z.object({ type: z.literal('project.updated'), project: ProjectInfoSchema }),
   z.object({ type: z.literal('project.removed'), projectId: z.string() }),
   /** Broadcast whenever `settings.update` is processed — see its doc comment
    * on `ClientMessageSchema`. */

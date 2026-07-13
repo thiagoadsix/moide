@@ -11,6 +11,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     autoSyncIntervalMinutes: null,
   },
   adapterLaunchOptions: {},
+  worktreeSetup: [],
+  setupTrust: {},
 };
 
 /**
@@ -37,5 +39,23 @@ export class SettingsManager {
     this.settings = next;
     writeJsonFile(settingsFilePath(), this.settings);
     this.broadcastAll({ type: 'settings.updated', settings: this.settings });
+  }
+
+  /** Whether the user has trusted `repoPath`'s committed `.moide/setup*`
+   * scripts — keyed by the canonical (realpath) repo path the daemon stores
+   * everywhere. */
+  isRepoTrusted(repoPath: string): boolean {
+    return this.settings.setupTrust[repoPath] === true;
+  }
+
+  /** Grants trust for a repo's committed setup scripts and persists +
+   * broadcasts (same path as `update`, so every window learns of it) — a
+   * no-op if already trusted. */
+  trustRepo(repoPath: string): void {
+    if (this.settings.setupTrust[repoPath] === true) return;
+    this.update({
+      ...this.settings,
+      setupTrust: { ...this.settings.setupTrust, [repoPath]: true },
+    });
   }
 }

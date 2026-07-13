@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { FolderOpen, GitBranch, Monitor, Moon, Settings as GeneralIcon, Sun, Terminal } from 'lucide-react';
+import { FolderOpen, GitBranch, Monitor, Moon, Plus, Settings as GeneralIcon, Sun, Terminal, X } from 'lucide-react';
 import type {
   AdapterInfo,
   AdapterLaunchOptions,
@@ -236,6 +236,11 @@ export function SettingsPanel({
                       onCheckedChange={(checked) => setCursorBlink(checked === true)}
                     />
                   </div>
+
+                  <WorktreeSetupSection
+                    worktreeSetup={settings.worktreeSetup}
+                    onChange={(worktreeSetup) => onUpdateSettings({ worktreeSetup })}
+                  />
                 </div>
               ) : null}
 
@@ -264,6 +269,102 @@ export function SettingsPanel({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface WorktreeSetupSectionProps {
+  worktreeSetup: string[];
+  onChange(next: string[]): void;
+}
+
+/**
+ * Editable list of worktree setup script paths (files or directories), run
+ * right after every git worktree is created and before the agent launches.
+ * Mirrors the git section's draft-on-blur pattern: typing edits a local draft
+ * so it doesn't fire a daemon write per keystroke, committed on blur/Enter and
+ * re-synced from the confirmed `worktreeSetup` prop once the `settings.updated`
+ * broadcast comes back. Blank entries are trimmed out on commit.
+ */
+function WorktreeSetupSection({ worktreeSetup, onChange }: WorktreeSetupSectionProps) {
+  const { t } = useI18n();
+
+  const [draft, setDraft] = useState<string[]>(worktreeSetup);
+  useEffect(() => setDraft(worktreeSetup), [worktreeSetup]);
+
+  const commit = (next: string[]) => {
+    const cleaned = next.map((entry) => entry.trim()).filter(Boolean);
+    if (cleaned.join('\n') !== worktreeSetup.join('\n')) onChange(cleaned);
+  };
+
+  // Flush the still-uncommitted draft on unmount — the Settings dialog can be
+  // closed while an input still has focus, and React skips onBlur during
+  // unmount, so a blur-only commit would drop the typed value. Ref refreshed
+  // each render so the cleanup sees the latest draft; commit is a no-op when
+  // nothing changed.
+  const flushRef = useRef(() => {});
+  flushRef.current = () => commit(draft);
+  useEffect(() => () => flushRef.current(), []);
+
+  const updateEntry = (index: number, value: string) =>
+    setDraft((prev) => prev.map((entry, i) => (i === index ? value : entry)));
+
+  const removeEntry = (index: number) => {
+    const next = draft.filter((_, i) => i !== index);
+    setDraft(next);
+    commit(next);
+  };
+
+  return (
+    <div className="flex flex-col gap-2 py-1.5">
+      <div className="min-w-0">
+        <span className={rowLabelClass}>{t('settings.setup.label')}</span>
+        <span className={rowHintClass}>{t('settings.setup.description')}</span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {draft.length === 0 ? (
+          <p className={rowHintClass}>{t('settings.setup.empty')}</p>
+        ) : (
+          draft.map((entry, index) => (
+            <div key={index} className="flex items-center gap-1">
+              <Input
+                type="text"
+                className="h-7 flex-1 font-mono text-[12px]"
+                value={entry}
+                onChange={(e) => updateEntry(index, e.target.value)}
+                onBlur={() => commit(draft)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  commit(draft);
+                  e.currentTarget.blur();
+                }}
+                placeholder={t('settings.setup.placeholder')}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                title={t('settings.setup.remove')}
+                aria-label={t('settings.setup.remove')}
+                onClick={() => removeEntry(index)}
+              >
+                <X size={14} />
+              </Button>
+            </div>
+          ))
+        )}
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setDraft((prev) => [...prev, ''])}
+          >
+            <Plus size={14} />
+            {t('settings.setup.add')}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -4,6 +4,7 @@ import type {
   AppSettings,
   ProjectInfo,
   SessionInfo,
+  SetupScript,
   WorkspaceInfo,
 } from '@moide/protocol';
 import {
@@ -94,6 +95,13 @@ export default function App() {
     undefined,
   );
   const [branches, setBranches] = useState<string[]>([]);
+  /** Resolved setup scripts for the repo currently typed in the create
+   * dialog — populated by `setup.resolve`'s reply, shown as a transparency
+   * list + trust checkbox before the workspace is created. */
+  const [setupPreview, setSetupPreview] = useState<{
+    scripts: SetupScript[];
+    hasUntrustedCommitted: boolean;
+  }>({ scripts: [], hasUntrustedCommitted: false });
   const [settings, setSettings] = useState<AppSettings>({
     git: {
       defaultBaseBranch: null,
@@ -103,6 +111,8 @@ export default function App() {
       autoSyncIntervalMinutes: null,
     },
     adapterLaunchOptions: {},
+    worktreeSetup: [],
+    setupTrust: {},
   });
 
   const refreshWorkspaces = () => {
@@ -179,6 +189,9 @@ export default function App() {
         case 'workspace.branches.result':
           setBranches(msg.branches);
           break;
+        case 'setup.resolved':
+          setSetupPreview({ scripts: msg.scripts, hasUntrustedCommitted: msg.hasUntrustedCommitted });
+          break;
         case 'workspace.initRepo.result':
           setLastError(null);
           setLastErrorCode(null);
@@ -190,6 +203,9 @@ export default function App() {
           break;
         case 'project.added':
           setProjects((prev) => (prev.some((p) => p.id === msg.project.id) ? prev : [...prev, msg.project]));
+          break;
+        case 'project.updated':
+          setProjects((prev) => prev.map((p) => (p.id === msg.project.id ? msg.project : p)));
           break;
         case 'project.removed':
           setProjects((prev) => prev.filter((p) => p.id !== msg.projectId));
@@ -303,10 +319,28 @@ export default function App() {
       parentWorkspaceId: opts.parentWorkspaceId,
       adapterId: opts.adapterId,
       name: opts.name,
+      trustRepoSetup: opts.trustRepoSetup,
       cols: 80,
       rows: 24,
     });
     return promise;
+  };
+
+  /** Asks the daemon which setup scripts would run for `repoPath` — the
+   * create dialog calls this as the user settles on a repo, and the reply
+   * lands in `setupPreview` (see the `setup.resolved` handler). */
+  const resolveSetup = (repoPath: string) => {
+    client.send({ type: 'setup.resolve', requestId: crypto.randomUUID(), repoPath });
+  };
+
+  /** Re-runs a workspace's setup scripts (offered after a setup failure). */
+  const runSetup = (workspaceId: string) => {
+    client.send({ type: 'workspace.runSetup', requestId: crypto.randomUUID(), workspaceId, cols: 80, rows: 24 });
+  };
+
+  /** Replaces a project's per-project setup script paths. */
+  const setProjectSetup = (projectId: string, scripts: string[]) => {
+    client.send({ type: 'project.setSetup', projectId, scripts });
   };
 
   /** Adds a session to an existing workspace — just the plain, generic
@@ -468,9 +502,13 @@ export default function App() {
             lastErrorCode={lastErrorCode}
             lastErrorParams={lastErrorParams}
             branches={branches}
+            setupPreview={setupPreview}
             settings={settings}
             onSelect={selectSession}
             onCreateWorkspace={createWorkspace}
+            onResolveSetup={resolveSetup}
+            onRunSetup={runSetup}
+            onSetProjectSetup={setProjectSetup}
             onCreateSession={createSession}
             onKillSession={killSession}
             onRemoveSession={removeSession}
