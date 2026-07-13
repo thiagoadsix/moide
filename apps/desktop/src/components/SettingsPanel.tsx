@@ -32,7 +32,9 @@ import {
   SelectValue,
 } from './ui/select';
 import { useI18n } from '../i18n/I18nProvider';
+import { LOCALES, type Locale } from '../i18n/translations';
 import { useTheme, type ThemePreference } from '../theme/ThemeProvider';
+import { TERMINAL_FONT_SIZES, useTerminalPrefs } from '../theme/TerminalPrefsProvider';
 import { cn, ignoreComboboxOutsideInteraction } from '../lib/utils';
 
 type BuiltinSection = 'general' | 'git';
@@ -58,6 +60,10 @@ const THEME_OPTIONS: { value: ThemePreference; icon: typeof Monitor }[] = [
   { value: 'light', icon: Sun },
   { value: 'dark', icon: Moon },
 ];
+
+/** Short label per locale for the Language segmented control — mirrors the
+ * Sidebar footer switcher (EN / PT) rather than spelling the language out. */
+const LOCALE_LABELS: Record<Locale, string> = { en: 'EN', 'pt-BR': 'PT' };
 
 /** Minutes between auto-sync sweeps — `null` disables it. Order matters:
  * least to most frequent, matching the segmented control's left-to-right
@@ -105,8 +111,9 @@ export function SettingsPanel({
   isTauri,
   onUpdateSettings,
 }: SettingsPanelProps) {
-  const { t } = useI18n();
+  const { t, locale, setLocale } = useI18n();
   const { preference, setPreference } = useTheme();
+  const { fontSize, cursorBlink, setFontSize, setCursorBlink } = useTerminalPrefs();
   const [section, setSection] = useState<string>('general');
 
   const adaptersWithSettings = adapters.filter((a) => a.settingsFields.length > 0);
@@ -151,25 +158,83 @@ export function SettingsPanel({
           <ScrollArea className="min-h-0 min-w-0 flex-1">
             <div className="p-4">
               {section === 'general' ? (
-                <div className="flex items-center justify-between gap-3 py-1.5">
-                  <span className={rowLabelClass}>{t('settings.theme.label')}</span>
-                  <div className={segmentedGroupClass}>
-                    {THEME_OPTIONS.map(({ value, icon: Icon }) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-label={t(`settings.theme.${value}`)}
-                        aria-pressed={value === preference}
-                        className={cn(
-                          'flex size-6 items-center justify-center text-muted-foreground transition-colors duration-[120ms] ease hover:text-foreground',
-                          'rounded-[5px]',
-                          value === preference && 'bg-card text-foreground shadow-sm',
-                        )}
-                        onClick={() => setPreference(value)}
-                      >
-                        <Icon size={13} />
-                      </button>
-                    ))}
+                <div className="flex flex-col gap-4">
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <span className={rowLabelClass}>{t('settings.theme.label')}</span>
+                    <div className={segmentedGroupClass}>
+                      {THEME_OPTIONS.map(({ value, icon: Icon }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-label={t(`settings.theme.${value}`)}
+                          aria-pressed={value === preference}
+                          className={cn(
+                            'flex size-6 items-center justify-center text-muted-foreground transition-colors duration-[120ms] ease hover:text-foreground',
+                            'rounded-[5px]',
+                            value === preference && 'bg-card text-foreground shadow-sm',
+                          )}
+                          onClick={() => setPreference(value)}
+                        >
+                          <Icon size={13} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <span className={rowLabelClass}>{t('settings.language.label')}</span>
+                    <div className={segmentedGroupClass}>
+                      {LOCALES.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={value === locale}
+                          className={cn(
+                            segmentedButtonClass,
+                            'font-mono tracking-[0.05em]',
+                            value === locale && 'bg-card text-foreground shadow-sm',
+                          )}
+                          onClick={() => setLocale(value)}
+                        >
+                          {LOCALE_LABELS[value]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="min-w-0">
+                      <span className={rowLabelClass}>{t('settings.terminal.fontSize.label')}</span>
+                      <span className={rowHintClass}>{t('settings.terminal.fontSize.hint')}</span>
+                    </div>
+                    <div className={segmentedGroupClass}>
+                      {TERMINAL_FONT_SIZES.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={value === fontSize}
+                          className={cn(
+                            segmentedButtonClass,
+                            'tabular-nums',
+                            value === fontSize && 'bg-card text-foreground shadow-sm',
+                          )}
+                          onClick={() => setFontSize(value)}
+                        >
+                          {value}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="min-w-0">
+                      <span className={rowLabelClass}>{t('settings.terminal.cursorBlink.label')}</span>
+                      <span className={rowHintClass}>{t('settings.terminal.cursorBlink.hint')}</span>
+                    </div>
+                    <Checkbox
+                      checked={cursorBlink}
+                      onCheckedChange={(checked) => setCursorBlink(checked === true)}
+                    />
                   </div>
                 </div>
               ) : null}

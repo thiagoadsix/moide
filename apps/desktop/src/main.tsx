@@ -3,6 +3,7 @@ import { APP_DISPLAY_NAME } from '@moide/protocol';
 import App from './App';
 import { I18nProvider } from './i18n/I18nProvider';
 import { ThemeProvider, applyInitialTheme } from './theme/ThemeProvider';
+import { TerminalPrefsProvider } from './theme/TerminalPrefsProvider';
 import './styles.css';
 
 document.title = APP_DISPLAY_NAME;
@@ -13,7 +14,9 @@ applyInitialTheme();
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <I18nProvider>
-      <App />
+      <TerminalPrefsProvider>
+        <App />
+      </TerminalPrefsProvider>
     </I18nProvider>
   </ThemeProvider>,
 );

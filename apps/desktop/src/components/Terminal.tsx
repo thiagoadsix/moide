@@ -6,6 +6,7 @@ import type { SessionInfo } from '@moide/protocol';
 import type { DaemonClient } from '../lib/daemon';
 import { intentionallyKilledSessions } from '../lib/killed-sessions';
 import { useI18n } from '../i18n/I18nProvider';
+import { useTerminalPrefs } from '../theme/TerminalPrefsProvider';
 
 /** Neutral terminal palette matching the app's grayscale tokens — no accent
  * color, cursor included (see styles.css `:root`). */
@@ -34,6 +35,15 @@ export function TerminalView({ client, session }: Props) {
   const { t } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
+  const { fontSize, cursorBlink } = useTerminalPrefs();
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  // Seed the xterm instance from the current prefs on (re)creation. Held in a
+  // ref so the create-effect can read the latest values without listing them
+  // as deps (which would tear down and recreate the live PTY on every tweak);
+  // the separate effect below applies later changes to the running instance.
+  const prefsRef = useRef({ fontSize, cursorBlink });
+  prefsRef.current = { fontSize, cursorBlink };
   // Covers the attach/replay gap with a skeleton so a freshly-opened or
   // just-restarted session shows something intentional instead of a blank
   // black pane while the PTY connects and its scrollback streams in.
@@ -50,13 +60,15 @@ export function TerminalView({ client, session }: Props) {
 
     const term = new XTerm({
       fontFamily: MONO_STACK,
-      fontSize: 13,
+      fontSize: prefsRef.current.fontSize,
       lineHeight: 1.25,
-      cursorBlink: true,
+      cursorBlink: prefsRef.current.cursorBlink,
       scrollback: 8000,
       theme: TERMINAL_THEME,
     });
+    termRef.current = term;
     const fit = new FitAddon();
+    fitRef.current = fit;
     term.loadAddon(fit);
     term.open(container);
     try {
@@ -134,11 +146,28 @@ export function TerminalView({ client, session }: Props) {
       dataDisposable.dispose();
       resizeDisposable.dispose();
       term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
     };
     // Only recreate the terminal when the selected session changes — `t`
     // changing on locale switch shouldn't tear down a live PTY connection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, session.id]);
+
+  // Apply appearance-pref changes to the already-open terminal instead of
+  // recreating it. Font size shifts cell metrics, so refit afterward to keep
+  // xterm's cols/rows (and the PTY it drives) in step with the new size.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = fontSize;
+    term.options.cursorBlink = cursorBlink;
+    try {
+      fitRef.current?.fit();
+    } catch (err) {
+      console.warn('[terminal] fit() after pref change failed, will retry on next resize', err);
+    }
+  }, [fontSize, cursorBlink]);
 
   return (
     <div className="relative min-h-0 flex-1 bg-muted py-2.5 pr-1 pl-3">
