@@ -216,6 +216,49 @@ const en: Dict = {
   'pane.ended.newSession': 'New session',
   'pane.dropFile.hint': 'Drop to insert file path',
   'pane.dropFile.tooLarge': 'File too large — the limit is 25MB.',
+  // Guided tour engine — user-facing copy per tour, step, and overlay control.
+  'tour.onboarding.name': 'Intro tour',
+  'tour.onboarding.description': 'Get to know the main areas of moIDE.',
+  'tour.onboarding.newWorkspace.title': 'Create a workspace',
+  'tour.onboarding.newWorkspace.body':
+    'Start here — a workspace pairs a branch with a task and is where you begin coding.',
+  'tour.onboarding.adapterPicker.title': 'Pick an agent',
+  'tour.onboarding.adapterPicker.body':
+    'Choose which agent runs in the session — Claude Code, a plain shell, or another adapter.',
+  'tour.onboarding.sessionList.title': 'Your sessions',
+  'tour.onboarding.sessionList.body':
+    'Every running session shows up here in the sidebar, ready to switch to at any time.',
+  'tour.onboarding.paneArea.title': 'The terminal area',
+  'tour.onboarding.paneArea.body':
+    'The agent runs in this pane, and you can split it to work on several things side by side.',
+  'tour.onboarding.settings.title': 'Settings',
+  'tour.onboarding.settings.body':
+    'Open the gear to tweak theme, language, Git behavior, and per-agent options.',
+  'tour.settings.name': 'Settings tour',
+  'tour.settings.description': 'Understand each section of the settings.',
+  'tour.settings.general.title': 'General',
+  'tour.settings.general.body':
+    'Set the theme, language, and how the terminal font and cursor look.',
+  'tour.settings.git.title': 'Git',
+  'tour.settings.git.body':
+    'Configure the base branch, where worktrees live, and background auto-sync.',
+  'tour.settings.adapters.title': 'Agents',
+  'tour.settings.adapters.body':
+    'Adjust the launch options for each agent, like model, permissions, and extra flags.',
+  'tour.panes.name': 'Panes tour',
+  'tour.panes.description': 'How to split and close panes.',
+  'tour.panes.split.title': 'Split a pane',
+  'tour.panes.split.body': 'Split a pane to run things side by side in the same workspace.',
+  'tour.panes.close.title': 'Close a pane',
+  'tour.panes.close.body': 'Close a pane when you no longer need it — the session keeps running.',
+  'tour.welcome.title': 'Welcome to moIDE',
+  'tour.welcome.body': 'Take a quick guided tour of the main areas, or jump straight in.',
+  'tour.welcome.start': 'Start tour',
+  'tour.welcome.skip': 'Skip',
+  'tour.control.next': 'Next',
+  'tour.control.prev': 'Back',
+  'tour.control.skip': 'Skip',
+  'tour.control.stepCounter': '{{current}} of {{total}}',
 };
 
 const ptBR: Dict = {
@@ -422,6 +465,49 @@ const ptBR: Dict = {
   'pane.ended.newSession': 'Nova sessão',
   'pane.dropFile.hint': 'Solte para inserir o caminho do arquivo',
   'pane.dropFile.tooLarge': 'Arquivo muito grande — o limite é 25MB.',
+  // Motor de tour guiado — textos por tour, passo e controle do overlay.
+  'tour.onboarding.name': 'Tour de introdução',
+  'tour.onboarding.description': 'Conheça as áreas principais do moIDE.',
+  'tour.onboarding.newWorkspace.title': 'Criar um workspace',
+  'tour.onboarding.newWorkspace.body':
+    'Comece por aqui — um workspace junta uma branch a uma tarefa e é onde você começa a codar.',
+  'tour.onboarding.adapterPicker.title': 'Escolher um agente',
+  'tour.onboarding.adapterPicker.body':
+    'Escolha qual agente roda na sessão — Claude Code, um shell simples ou outro adapter.',
+  'tour.onboarding.sessionList.title': 'Suas sessões',
+  'tour.onboarding.sessionList.body':
+    'Toda sessão em execução aparece aqui na sidebar, pronta para você alternar a qualquer momento.',
+  'tour.onboarding.paneArea.title': 'A área do terminal',
+  'tour.onboarding.paneArea.body':
+    'O agente roda neste painel, e você pode dividi-lo para trabalhar em várias coisas ao mesmo tempo.',
+  'tour.onboarding.settings.title': 'Configurações',
+  'tour.onboarding.settings.body':
+    'Abra a engrenagem para ajustar tema, idioma, comportamento do Git e opções de cada agente.',
+  'tour.settings.name': 'Tour das configurações',
+  'tour.settings.description': 'Entenda cada seção das configurações.',
+  'tour.settings.general.title': 'Geral',
+  'tour.settings.general.body':
+    'Defina o tema, o idioma e a aparência da fonte e do cursor do terminal.',
+  'tour.settings.git.title': 'Git',
+  'tour.settings.git.body':
+    'Configure a branch base, onde ficam os worktrees e o auto-sync em background.',
+  'tour.settings.adapters.title': 'Agentes',
+  'tour.settings.adapters.body':
+    'Ajuste as opções de lançamento de cada agente, como modelo, permissões e flags extras.',
+  'tour.panes.name': 'Tour dos painéis',
+  'tour.panes.description': 'Como dividir e fechar painéis.',
+  'tour.panes.split.title': 'Dividir um painel',
+  'tour.panes.split.body': 'Divida um painel para rodar coisas lado a lado no mesmo workspace.',
+  'tour.panes.close.title': 'Fechar um painel',
+  'tour.panes.close.body': 'Feche um painel quando não precisar mais dele — a sessão continua rodando.',
+  'tour.welcome.title': 'Bem-vindo ao moIDE',
+  'tour.welcome.body': 'Faça um tour guiado rápido pelas áreas principais ou vá direto ao trabalho.',
+  'tour.welcome.start': 'Começar tour',
+  'tour.welcome.skip': 'Pular',
+  'tour.control.next': 'Próximo',
+  'tour.control.prev': 'Anterior',
+  'tour.control.skip': 'Pular',
+  'tour.control.stepCounter': '{{current}} de {{total}}',
 };
 
 export const translations: Record<Locale, Dict> = { en, 'pt-BR': ptBR };
