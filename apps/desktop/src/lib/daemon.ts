@@ -17,9 +17,18 @@ export function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-/** Lê daemon.json via comando Rust (o daemon publica porta+token lá). */
+/** Lê daemon.json via comando Rust (o daemon publica porta+token lá). Fora do
+ * Tauri (`pnpm dev:ui` no navegador) o comando Rust não existe, então o dev
+ * server do Vite serve o mesmo daemon.json em `/__daemon_info`. */
 async function fetchDaemonInfo(): Promise<DaemonInfo> {
-  const raw = await invoke('daemon_info');
+  let raw: unknown;
+  if (isTauriEnv()) {
+    raw = await invoke('daemon_info');
+  } else {
+    const res = await fetch('/__daemon_info');
+    if (!res.ok) throw new Error('daemon_info indisponível');
+    raw = await res.json();
+  }
   const parsed = DaemonInfoSchema.safeParse(raw);
   if (!parsed.success) throw new Error('daemon.json em formato inesperado');
   return parsed.data;
