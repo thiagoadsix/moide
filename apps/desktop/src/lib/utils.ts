@@ -14,18 +14,34 @@ export function shellSingleQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-/** Pass to a `radix-ui` `Dialog`/`AlertDialog` Content's `onInteractOutside`
- * whenever it contains a `Combobox` (`@base-ui/react`, a separate primitives
- * library) — its popup is portaled to `document.body`, outside the Radix
- * Content's own DOM subtree, so Radix's outside-interaction detection sees a
- * click inside it as "outside the dialog" and starts closing the dialog
- * mid-click, which reads as the click falling through to whatever's behind
- * the popup instead of landing on the option. */
+/** Strips the leading activity/spinner glyph an agent prefixes onto its
+ * terminal title while busy (`✳ crisp-prairie` → `crisp-prairie`). The
+ * daemon's title-watcher already does this before storing a title, so this
+ * is a defensive second pass for the one place a stored title is fed back
+ * out as an agent launch name (`-n`) — see `PaneView`'s "New session" on an
+ * ended pane. Mirrors the daemon's `LEADING_STATUS_RE`. */
+export function stripStatusGlyph(title: string): string {
+  return title.replace(/^[\s*·•●○◐◓◑◒✢✳✶✻✽∗＊]+/u, '').trim();
+}
+
+/** Pass to a `radix-ui` `Dialog`/`AlertDialog` Content's `onInteractOutside`.
+ * Keeps the dialog open when the interaction actually lands inside another
+ * layer that is portaled outside the Radix Content's DOM subtree — Radix's
+ * outside-interaction detection is DOM-tree based, so a click inside such a
+ * layer looks "outside the dialog" and closes it mid-click:
+ *   - a `Combobox` popup (`@base-ui/react`, portaled to `document.body`), and
+ *   - the guided-tour overlay (`[data-tour-overlay]`), whose popover buttons
+ *     ("Next"/"Prev") drive a tour that runs on top of a settings dialog.
+ * Without this, clicking the tour's "Next" over the open Settings dialog
+ * closes the dialog instead of advancing the step. */
 export function ignoreComboboxOutsideInteraction(event: {
   target: EventTarget | null;
   preventDefault: () => void;
 }): void {
-  if (event.target instanceof Element && event.target.closest('[data-slot="combobox-content"]')) {
+  if (
+    event.target instanceof Element &&
+    event.target.closest('[data-slot="combobox-content"], [data-tour-overlay]')
+  ) {
     event.preventDefault();
   }
 }

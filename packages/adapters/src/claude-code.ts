@@ -112,6 +112,9 @@ export const claudeCodeAdapter: AgentAdapter = {
   authEnvVars: ['ANTHROPIC_API_KEY'],
   settingsFields: [PERMISSION_MODE_FIELD, MODEL_FIELD, EFFORT_FIELD],
   docsUrl: DOCS_URL,
+  // Claude Code drives its own terminal title via OSC (`-n`, `/rename`),
+  // so the daemon tracks those updates as the live session title.
+  dynamicTitle: true,
 
   async detect() {
     const binaryPath = await resolveClaudeBinary();

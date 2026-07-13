@@ -106,6 +106,7 @@ export function TourProvider({
     const index = firstVisibleStepFrom(activeTour, stepIndex + 1, hasTarget);
     if (index === -1) {
       // No further visible step: the tour is finished.
+      activeTour.onEnd?.(actions);
       onComplete(activeTour.id, activeTour.version);
       setActiveTour(null);
       setStepIndex(0);
@@ -113,7 +114,7 @@ export function TourProvider({
     }
     setStepIndex(index);
     void runBefore(activeTour, index);
-  }, [activeTour, stepIndex, onComplete, runBefore]);
+  }, [activeTour, stepIndex, onComplete, runBefore, actions]);
 
   const prev = useCallback(() => {
     if (!activeTour) return;
@@ -127,10 +128,11 @@ export function TourProvider({
   const skip = useCallback(() => {
     if (!activeTour) return;
     // Skip marks the tour completed (spec TOUR-01 AC4).
+    activeTour.onEnd?.(actions);
     onComplete(activeTour.id, activeTour.version);
     setActiveTour(null);
     setStepIndex(0);
-  }, [activeTour, onComplete]);
+  }, [activeTour, onComplete, actions]);
 
   const dismiss = useCallback(
     (tourId: string) => {

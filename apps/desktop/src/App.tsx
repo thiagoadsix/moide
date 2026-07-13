@@ -490,10 +490,29 @@ export default function App() {
   /** Imperative hooks the tour engine uses to drive UI that lives deeper in
    * the tree (the Settings panel state is owned by `Sidebar`, which listens
    * for these events). */
+  // Pane the panes tour split into existence for its close-pane step; null when
+  // no demo pane is currently open. Cleaned up by `endPaneDemo` on tour end.
+  const demoPaneId = useRef<string | null>(null);
   const tourActions = useMemo<TourActions>(
     () => ({
       openSettings: () => window.dispatchEvent(new CustomEvent('moide:tour-open-settings')),
       closeSettings: () => window.dispatchEvent(new CustomEvent('moide:tour-close-settings')),
+      startPaneDemo: () => {
+        if (demoPaneId.current) return;
+        const newId = crypto.randomUUID();
+        setPaneTree((prev) => splitPane(prev, firstLeafId(prev), 'horizontal', 'after', null, newId));
+        demoPaneId.current = newId;
+      },
+      endPaneDemo: () => {
+        const id = demoPaneId.current;
+        if (!id) return;
+        demoPaneId.current = null;
+        setPaneTree((prev) => {
+          const nextTree = closePane(prev, id);
+          if (focusedPaneIdRef.current === id) setFocusedPaneId(firstLeafId(nextTree));
+          return nextTree;
+        });
+      },
     }),
     [],
   );

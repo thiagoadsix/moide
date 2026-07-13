@@ -3,6 +3,12 @@
 export interface TourActions {
   openSettings: (section?: string) => void;
   closeSettings: () => void;
+  // Guided "panes" tour: split the focused pane so the close-pane step has a
+  // second pane to point at (the close button only renders with >=2 panes).
+  // Idempotent — repeated calls (e.g. navigating back to the step) reuse the
+  // same demo pane. `endPaneDemo` removes it when the tour finishes/skips.
+  startPaneDemo: () => void;
+  endPaneDemo: () => void;
 }
 
 export interface TourStep {
@@ -23,4 +29,7 @@ export interface TourDefinition {
   nameKey: string;
   descriptionKey: string;
   steps: TourStep[];
+  // Optional cleanup run once when the tour finishes or is skipped, to undo any
+  // demo state a step's `before` set up (e.g. remove the panes tour's demo pane).
+  onEnd?: (actions: TourActions) => void;
 }

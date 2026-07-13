@@ -29,3 +29,9 @@ pnpm-debug.log*
 # Editors
 .vscode/
 .idea/
+
+# Playwright MCP artifacts
+.playwright-mcp/
+
+# Debug screenshots
+recreated-session.png

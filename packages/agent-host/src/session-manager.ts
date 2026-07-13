@@ -239,19 +239,27 @@ export class SessionManager {
     // Observes the PTY's own output for OSC "set terminal title" sequences
     // — the same mechanism Claude Code uses for `-n/--name` and the
     // interactive `/rename` command — so a rename made *inside* the agent
-    // is reflected here without any adapter-specific handling.
-    const titleWatcher = createTitleWatcher((title) => {
-      if (managed.info.title === title) return;
-      managed.info = { ...managed.info, title };
-      this.persist();
-      this.broadcastAll({ type: 'session.updated', session: managed.info });
-    });
-    managed.disposers.push(titleWatcher.dispose);
+    // is reflected here without any adapter-specific handling. Gated on the
+    // adapter opting in via `dynamicTitle`: a raw shell's themed prompt
+    // re-emits its own OSC title on every redraw, which would clobber the
+    // assigned session name, so its title stays fixed (`session.rename`
+    // still updates it directly). Setup-script sessions (no adapter) keep
+    // their fixed title too.
+    const dynamicTitle = this.adapters.get(info.adapterId)?.dynamicTitle === true;
+    const titleWatcher = dynamicTitle
+      ? createTitleWatcher((title) => {
+          if (managed.info.title === title) return;
+          managed.info = { ...managed.info, title };
+          this.persist();
+          this.broadcastAll({ type: 'session.updated', session: managed.info });
+        })
+      : null;
+    if (titleWatcher) managed.disposers.push(titleWatcher.dispose);
 
     managed.disposers.push(
       session.onData((data) => {
         this.appendBuffer(managed, data);
-        titleWatcher.feed(data);
+        titleWatcher?.feed(data);
         const msg: ServerMessage = { type: 'session.output', sessionId: id, data };
         for (const sub of managed.subscribers) sub(msg);
       }),

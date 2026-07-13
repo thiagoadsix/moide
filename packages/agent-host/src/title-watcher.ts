@@ -8,6 +8,12 @@
  */
 
 const OSC_TITLE_RE = /\x1b\](?:0|2);([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+/** Claude Code (and similar agents) prefix the terminal title with an
+ * activity/spinner glyph while busy — `✳ brave-heron` becomes plain
+ * `brave-heron` once idle. That leading marker (rendered as a bare `*` in
+ * some fonts) is status noise, not part of the session name, so strip any
+ * leading run of known spinner/status glyphs before storing the title. */
+const LEADING_STATUS_RE = /^[\s*·•●○◐◓◑◒✢✳✶✻✽∗＊]+/u;
 /** Defensive cap on the unterminated tail we carry across chunks — protects
  * against an OSC sequence that never closes (or binary garbage) growing
  * unbounded. Regular output with no OSC prefix is never retained at all. */
@@ -38,7 +44,7 @@ export function createTitleWatcher(onTitle: (title: string) => void): TitleWatch
     let match: RegExpExecArray | null;
     let consumedThrough = 0;
     while ((match = OSC_TITLE_RE.exec(buffer)) !== null) {
-      const title = match[1].trim();
+      const title = match[1].trim().replace(LEADING_STATUS_RE, '').trim();
       // Ignore empty titles — some programs clear the title on their own
       // exit, and we don't want that to blank out our default title.
       if (title) pending = title;

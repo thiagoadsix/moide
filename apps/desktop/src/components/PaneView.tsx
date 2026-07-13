@@ -12,7 +12,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resiz
 import { Button } from './ui/button';
 import { useI18n } from '../i18n/I18nProvider';
 import { useContextualTour } from '../tours/useContextualTour';
-import { cn } from '../lib/utils';
+import { cn, stripStatusGlyph } from '../lib/utils';
 
 /** Where a dragged sidebar session lands relative to a pane — `center`
  * replaces that pane's session in place, an edge splits the pane in the
@@ -48,10 +48,12 @@ interface PaneViewProps {
    * `LeafPaneView`'s `onDrop` for why this can't just be another branch of
    * `onDropSession`. */
   onDropFiles(sessionId: string, files: File[]): void;
-  /** Starts a fresh session (reusing an ended one's cwd + adapter) from the
-   * pane's "Session ended" state — lands in this pane via the focused-pane
+  /** Starts a fresh session (reusing an ended one's cwd + adapter, and its
+   * name so the recreated session keeps the same identity instead of
+   * defaulting to the agent's own title like "Claude Code") from the pane's
+   * "Session ended" state — lands in this pane via the focused-pane
    * assignment on `session.created` (see `App.tsx`). */
-  onCreateSession(cwd: string, adapterId: string): void;
+  onCreateSession(cwd: string, adapterId: string, name?: string): void;
   /** Removes an ended session from the list — clears the pane's dead state. */
   onRemoveSession(sessionId: string): void;
 }
@@ -276,8 +278,14 @@ function LeafPaneView({
         session.status === 'exited' ? (
           <SessionEndedPane
             onNewSession={() => {
+              // Recreate in place: spawn a replacement carrying the same cwd,
+              // adapter and name, then drop the dead one — so the pane and the
+              // session list show one live session with the original identity,
+              // not the ended session lingering next to a generically-named
+              // ("Claude Code") new one.
               onFocus(node.id);
-              onCreateSession(session.cwd, session.adapterId);
+              onCreateSession(session.cwd, session.adapterId, stripStatusGlyph(session.title));
+              onRemoveSession(session.id);
             }}
             onRemove={() => onRemoveSession(session.id)}
           />

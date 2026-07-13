@@ -86,12 +86,16 @@ export const tours: TourDefinition[] = [
     version: 1,
     nameKey: 'tour.panes.name',
     descriptionKey: 'tour.panes.description',
+    // The close-pane step points at a button that only exists with >=2 panes,
+    // so the first step splits a demo pane into existence; onEnd removes it.
+    onEnd: (a) => a.endPaneDemo(),
     steps: [
       {
         target: 'pane.split',
         titleKey: 'tour.panes.split.title',
         bodyKey: 'tour.panes.split.body',
         placement: 'bottom',
+        before: (a) => a.startPaneDemo(),
       },
       {
         target: 'pane.close',

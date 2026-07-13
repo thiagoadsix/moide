@@ -75,6 +75,13 @@ export interface AgentAdapter {
   /** Link to this adapter's own CLI reference — shown as a "Docs" link atop
    * its Settings section, if present. */
   docsUrl?: string;
+  /** Whether this adapter's process manages its own terminal title via OSC
+   * escape sequences (Claude Code's `-n`/`/rename`), so the daemon should
+   * track those updates as the live session title. Omitted/false for a raw
+   * shell: its login prompt (oh-my-zsh, starship, ...) emits its own OSC
+   * title on every redraw, which would otherwise clobber the assigned
+   * session name — see `SessionManager.register()`. */
+  dynamicTitle?: boolean;
 }
 
 export class AdapterUnavailableError extends Error {

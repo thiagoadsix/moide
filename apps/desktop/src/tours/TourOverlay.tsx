@@ -83,7 +83,7 @@ export function TourOverlay() {
   const popoverPosition = computePopoverPosition(rect, step.placement ?? 'auto');
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-[100]">
+    <div data-tour-overlay className="pointer-events-none fixed inset-0 z-[100]">
       {/* Spotlight: the huge box-shadow dims everything except this cutout. */}
       <div
         className="absolute rounded-lg"
