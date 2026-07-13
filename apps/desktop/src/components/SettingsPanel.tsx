@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { FolderOpen, GitBranch, Monitor, Moon, Plus, Settings as GeneralIcon, Sun, Terminal, X } from 'lucide-react';
+import { FolderOpen, GitBranch, HelpCircle, Monitor, Moon, Plus, Settings as GeneralIcon, Sun, Terminal, X } from 'lucide-react';
 import type {
   AdapterInfo,
   AdapterLaunchOptions,
@@ -35,13 +35,16 @@ import { useI18n } from '../i18n/I18nProvider';
 import { LOCALES, type Locale } from '../i18n/translations';
 import { useTheme, type ThemePreference } from '../theme/ThemeProvider';
 import { TERMINAL_FONT_SIZES, useTerminalPrefs } from '../theme/TerminalPrefsProvider';
+import { tours } from '../tours/definitions';
+import { useTour } from '../tours/TourProvider';
 import { cn, ignoreComboboxOutsideInteraction } from '../lib/utils';
 
-type BuiltinSection = 'general' | 'git';
+type BuiltinSection = 'general' | 'git' | 'help';
 
 const BUILTIN_SECTIONS: { id: BuiltinSection; icon: typeof GeneralIcon }[] = [
   { id: 'general', icon: GeneralIcon },
   { id: 'git', icon: GitBranch },
+  { id: 'help', icon: HelpCircle },
 ];
 
 /** Fixed options for the global default-base-branch `Select` — this setting
@@ -253,6 +256,8 @@ export function SettingsPanel({
                   onChange={(git) => onUpdateSettings({ git })}
                 />
               ) : null}
+
+              {section === 'help' ? <HelpSection /> : null}
 
               {selectedAdapter ? (
                 <AdapterSettingsSection
@@ -545,6 +550,42 @@ function GitSettingsSection({ git, isTauri, onChange }: GitSettingsSectionProps)
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * "Ajuda" section: lists every guided tour and lets the user replay it. The
+ * replay handler closes the Settings panel first, then starts the tour, so
+ * tours whose targets live outside Settings (onboarding, panes) are visible;
+ * the Settings tour reopens the panel itself via each step's `before`.
+ */
+function HelpSection() {
+  const { t } = useI18n();
+  const { start, actions } = useTour();
+
+  return (
+    <div className="flex flex-col gap-4">
+      {tours.map((tour) => (
+        <div key={tour.id} className="flex items-center justify-between gap-3 py-1.5">
+          <div className="min-w-0">
+            <span className={rowLabelClass}>{t(tour.nameKey)}</span>
+            <span className={rowHintClass}>{t(tour.descriptionKey)}</span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="flex-none"
+            onClick={() => {
+              actions.closeSettings();
+              start(tour.id);
+            }}
+          >
+            {t('settings.help.replay')}
+          </Button>
+        </div>
+      ))}
     </div>
   );
 }
