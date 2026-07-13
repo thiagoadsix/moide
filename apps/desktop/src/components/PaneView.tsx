@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { SessionInfo } from '@moide/protocol';
-import { SESSION_DRAG_MIME_TYPE, type PaneNode } from '../lib/pane-tree';
+import { SESSION_DRAG_MIME_TYPE, collectVisibleSessionIds, type PaneNode } from '../lib/pane-tree';
 import type { DaemonClient } from '../lib/daemon';
 import { intentionallyKilledSessions } from '../lib/killed-sessions';
 import { TerminalView } from './Terminal';
@@ -11,6 +11,7 @@ import { XIcon, type XIconHandle } from './ui/x';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
 import { Button } from './ui/button';
 import { useI18n } from '../i18n/I18nProvider';
+import { useContextualTour } from '../tours/useContextualTour';
 import { cn } from '../lib/utils';
 
 /** Where a dragged sidebar session lands relative to a pane — `center`
@@ -64,7 +65,13 @@ interface PaneViewProps {
  * only by the resizable handle's own thin divider, matching a standard
  * split-view look instead of nesting cards within cards. */
 export function PaneView(props: PaneViewProps) {
-  const { node } = props;
+  const { node, multiplePanes } = props;
+
+  // Offer the panes tour once a pane with the split/close controls is actually
+  // on screen — a leaf showing a session (so `pane.split` renders) or more
+  // than one pane (so `pane.close` renders). Without a visible target the
+  // engine would self-complete the tour immediately.
+  useContextualTour('panes', multiplePanes || collectVisibleSessionIds(node).size > 0);
 
   if (node.type === 'leaf') {
     return <LeafPaneView {...props} node={node} />;
