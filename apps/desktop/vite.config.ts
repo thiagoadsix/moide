@@ -14,7 +14,7 @@ export default defineConfig({
   // e porta fixa — precisa bater com `build.devUrl` no tauri.conf.json.
   clearScreen: false,
   server: {
-    port: 5173,
+    port: 5273,
     strictPort: true,
   },
 });
