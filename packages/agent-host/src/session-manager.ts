@@ -5,7 +5,13 @@ import path from 'node:path';
 import type { AgentAdapter } from '@moide/adapters';
 import type { AdapterLaunchOptions, ServerMessage, SessionInfo } from '@moide/protocol';
 import type { BackendSession, SessionBackendDriver } from './backends/types.js';
-import { readJsonFile, sessionsFilePath, writeJsonFile } from './config.js';
+import {
+  ensureSessionUsageDir,
+  readJsonFile,
+  sessionUsageFilePath,
+  sessionsFilePath,
+  writeJsonFile,
+} from './config.js';
 import { createTitleWatcher } from './title-watcher.js';
 
 /** Máximo de scrollback guardado por sessão para replay no attach (~200 KB). */
@@ -70,6 +76,12 @@ export class SessionManager {
      * common case) gets `{ options: {}, extraArgs: [] }`, which every
      * `AgentAdapter.launch()` implementation treats as "use my defaults". */
     private getAdapterLaunchOptions: (adapterId: string) => AdapterLaunchOptions,
+    /** Whether the per-session usage badge is enabled in Settings — read live
+     * at launch time so a session started while it's on gets usage capture
+     * wired up (adapters honor it via the `captureUsage` launch flag). Same
+     * closure-injection style as `getAdapterLaunchOptions`. Optional so
+     * existing callers/tests that don't care compile unchanged. */
+    private getContextCaptureEnabled: () => boolean = () => false,
   ) {}
 
   list(): SessionInfo[] {
@@ -96,8 +108,22 @@ export class SessionManager {
     const cwd = opts.cwd?.trim() || os.homedir();
     const name = opts.name?.trim() || undefined;
     const { options: launchOptions, extraArgs } = this.getAdapterLaunchOptions(opts.adapterId);
-    const spec = await adapter.launch({ cwd, name, launchOptions, extraArgs });
-    const env = buildEnv(spec.env);
+
+    // Minted before launch so `MOIDE_SESSION_ID` can go into the agent's env,
+    // letting an adapter write its usage snapshot to `<id>.json` and the
+    // watcher map it straight back to this session.
+    const id = randomUUID();
+    const captureUsage = this.getContextCaptureEnabled();
+    const spec = await adapter.launch({ cwd, name, launchOptions, extraArgs, captureUsage });
+
+    // Injected for every session regardless of adapter (generic); an adapter
+    // with no usage mechanism simply never writes the file.
+    const statusDir = ensureSessionUsageDir();
+    const env = buildEnv({
+      ...spec.env,
+      MOIDE_SESSION_ID: id,
+      MOIDE_STATUS_DIR: statusDir,
+    });
 
     const session = this.driver.spawn({
       command: spec.command,
@@ -108,7 +134,6 @@ export class SessionManager {
       rows: opts.rows,
     });
 
-    const id = randomUUID();
     const info: SessionInfo = {
       id,
       title: name || `${adapter.label} · ${path.basename(cwd) || cwd}`,
@@ -123,6 +148,23 @@ export class SessionManager {
 
     this.register(id, info, session);
     return info;
+  }
+
+  /** Feeds an adapter-native usage snapshot (raw parsed JSON from the session's
+   * status file) into the session's `usage` bag and broadcasts it. Called by
+   * the usage watcher. Delegates the shape → generic-bag mapping to the
+   * session's own adapter (`parseUsage`); a `null`/absent parser or unchanged
+   * bag is a no-op, so partial writes never clobber a good value. */
+  applyUsage(sessionId: string, raw: unknown): void {
+    const managed = this.sessions.get(sessionId);
+    if (!managed) return;
+    const adapter = this.adapters.get(managed.info.adapterId);
+    const bag = adapter?.parseUsage?.(raw);
+    if (!bag) return;
+    // Skip the broadcast when nothing actually changed (statusLine fires often).
+    if (JSON.stringify(managed.info.usage) === JSON.stringify(bag)) return;
+    managed.info = { ...managed.info, usage: bag };
+    this.broadcastAll({ type: 'session.updated', session: managed.info });
   }
 
   /** Spawns a raw command as a fully-tracked streaming session, bypassing
@@ -392,6 +434,9 @@ export class SessionManager {
       throw new SessionError('session_running', 'Encerre a sessão antes de removê-la.');
     }
     this.sessions.delete(sessionId);
+    // Best-effort: drop the session's usage snapshot so the dir doesn't grow
+    // unbounded and a stale file can't be re-read for a recycled id.
+    fs.rm(sessionUsageFilePath(sessionId), { force: true }, () => {});
     this.persist();
     this.broadcastAll({ type: 'session.removed', sessionId });
   }

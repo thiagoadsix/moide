@@ -1,4 +1,4 @@
-import type { AppSettings } from '@moide/protocol';
+import { DEFAULT_CONTEXT_INDICATOR_FIELDS, type AppSettings } from '@moide/protocol';
 import { readJsonFile, settingsFilePath, writeJsonFile } from './config.js';
 import type { Subscriber } from './session-manager.js';
 
@@ -14,6 +14,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   worktreeSetup: [],
   setupTrust: {},
   onboarding: { completedTours: {} },
+  contextIndicator: { enabled: false, fields: DEFAULT_CONTEXT_INDICATOR_FIELDS },
 };
 
 /**

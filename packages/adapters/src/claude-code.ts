@@ -134,6 +134,7 @@ export const claudeCodeAdapter: AgentAdapter = {
     name?: string;
     launchOptions?: Record<string, string>;
     extraArgs?: string[];
+    captureUsage?: boolean;
   }) {
     const binaryPath = await resolveClaudeBinary();
     if (!binaryPath) {
@@ -156,7 +157,98 @@ export const claudeCodeAdapter: AgentAdapter = {
     if (effort && effort !== 'default') {
       args.push('--effort', effort);
     }
+    // Context-usage capture: for *this run only* (via `--settings`, which the
+    // user's global config isn't touched by) point the statusLine at a command
+    // that `tee`s the payload JSON — which already carries `context_window`
+    // usage — to the per-session file the daemon exposed via
+    // `MOIDE_STATUS_DIR`/`MOIDE_SESSION_ID`, AND pipes the same JSON on to the
+    // user's own statusLine command so their in-terminal statusline keeps
+    // rendering (we capture without stealing it). If they have none, discard.
+    // The shell Claude runs the command in expands the env vars. POSIX-only
+    // (`tee`); skipped on Windows.
+    if (opts.captureUsage && process.platform !== 'win32') {
+      const capture = 'tee "$MOIDE_STATUS_DIR/$MOIDE_SESSION_ID.json"';
+      const original = readUserStatusLineCommand(opts.cwd);
+      const command = original ? `${capture} | ${original}` : `${capture} >/dev/null`;
+      const settings = JSON.stringify({ statusLine: { type: 'command', command } });
+      args.push('--settings', settings);
+    }
     args.push(...(opts.extraArgs ?? []));
     return { command: binaryPath, args };
   },
+
+  /** Maps Claude Code's `statusLine` payload (dumped verbatim to the status
+   * file) to the generic `SessionInfo.usage` bag. Keys mirror the pieces the
+   * user's own statusline shows; percentages/sizes come straight from Claude's
+   * `context_window` object (no transcript parsing). */
+  parseUsage(raw: unknown) {
+    const root = asRecord(raw);
+    const cw = asRecord(root.context_window);
+    const cost = asRecord(root.cost);
+    const model = asRecord(root.model);
+
+    const usedPct = numOf(cw.used_percentage);
+    const winSize = numOf(cw.context_window_size);
+    // No context numbers yet (session just started) → not worth a badge.
+    if (usedPct === undefined && winSize === undefined) return null;
+
+    const bag: Record<string, string | number> = {};
+    const displayName = strOf(model.display_name);
+    if (displayName) bag.model = displayName;
+    const version = strOf(root.version);
+    if (version) bag.version = version;
+    if (usedPct !== undefined) bag.ctxUsedPercent = Math.round(usedPct);
+    const freePct = numOf(cw.remaining_percentage);
+    if (freePct !== undefined) bag.ctxFreePercent = Math.round(freePct);
+    else if (usedPct !== undefined) bag.ctxFreePercent = Math.max(0, 100 - Math.round(usedPct));
+    if (winSize !== undefined) bag.ctxWindowSize = winSize;
+    const dur = numOf(cost.total_duration_ms);
+    if (dur !== undefined) bag.durationMs = dur;
+    const apiDur = numOf(cost.total_api_duration_ms);
+    if (apiDur !== undefined) bag.apiDurationMs = apiDur;
+    const linesAdded = numOf(cost.total_lines_added);
+    if (linesAdded !== undefined) bag.linesAdded = linesAdded;
+    const linesRemoved = numOf(cost.total_lines_removed);
+    if (linesRemoved !== undefined) bag.linesRemoved = linesRemoved;
+    return bag;
+  },
 };
+
+/** The `statusLine.command` the user *would* have seen for this session, so a
+ * captured session can still render it (see `launch`). Read-only and
+ * best-effort — we never modify the user's config; capture works regardless of
+ * whether any statusLine exists (then this returns `null` and the terminal
+ * statusline stays empty, exactly as it would have been).
+ *
+ * Mirrors Claude's project-over-user precedence: check the repo's
+ * `<cwd>/.claude/settings.json` first, then `~/.claude/settings.json`. A file
+ * that exists but declares no command-type statusLine falls through to the next,
+ * same as Claude's own resolution. (Managed/enterprise settings aren't checked
+ * — rare, and their location isn't stable to resolve here.) */
+function readUserStatusLineCommand(cwd: string): string | null {
+  const candidates = [
+    path.join(cwd, '.claude', 'settings.json'),
+    path.join(os.homedir(), '.claude', 'settings.json'),
+  ];
+  for (const file of candidates) {
+    try {
+      const sl = asRecord(asRecord(JSON.parse(fs.readFileSync(file, 'utf8'))).statusLine);
+      if (sl.type === 'command' && typeof sl.command === 'string' && sl.command.trim()) {
+        return sl.command.trim();
+      }
+    } catch {
+      // missing / unreadable / malformed — try the next candidate
+    }
+  }
+  return null;
+}
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+}
+function numOf(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+function strOf(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 ? v : undefined;
+}

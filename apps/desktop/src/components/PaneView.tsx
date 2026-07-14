@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import type { SessionInfo } from '@moide/protocol';
+import type { ContextIndicatorSettings, SessionInfo } from '@moide/protocol';
+import { SessionUsageBar } from './SessionUsageBar';
 import { SESSION_DRAG_MIME_TYPE, collectVisibleSessionIds, type PaneNode } from '../lib/pane-tree';
 import type { DaemonClient } from '../lib/daemon';
 import { intentionallyKilledSessions } from '../lib/killed-sessions';
@@ -39,6 +40,9 @@ interface PaneViewProps {
   client: DaemonClient;
   focusedPaneId: string;
   multiplePanes: boolean;
+  /** Context-usage badge config (enabled + which fields). The badge only
+   * renders when `enabled` and the focused session actually reported `usage`. */
+  contextIndicator: ContextIndicatorSettings;
   onFocus(paneId: string): void;
   onSplit(paneId: string, orientation: 'horizontal' | 'vertical'): void;
   onClose(paneId: string): void;
@@ -108,6 +112,7 @@ function LeafPaneView({
   client,
   focusedPaneId,
   multiplePanes,
+  contextIndicator,
   onFocus,
   onSplit,
   onClose,
@@ -297,6 +302,12 @@ function LeafPaneView({
           <p className="m-0 max-w-[260px] text-[12px] leading-normal">{t('pane.empty.hint')}</p>
         </div>
       )}
+      {/* Lean, always-visible usage bar pinned under the terminal; click opens a
+       * detailed popover. Only for a live session that has reported usage, when
+       * the feature is enabled. */}
+      {contextIndicator.enabled && session && session.status === 'running' && session.usage ? (
+        <SessionUsageBar usage={session.usage} fields={contextIndicator.fields} />
+      ) : null}
     </div>
   );
 }
@@ -338,3 +349,4 @@ function SessionEndedPane({
     </div>
   );
 }
+

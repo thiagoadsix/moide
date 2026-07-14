@@ -72,6 +72,21 @@ export function settingsFilePath(): string {
   return path.join(configDir(), SETTINGS_FILE);
 }
 
+/** Directory where each session's live usage snapshot is written by the agent
+ * (via the env vars the daemon injects) and watched by the daemon — one
+ * `<sessionId>.json` per session. Ensures the dir exists (the agent's write,
+ * e.g. Claude's `tee`, would fail if the parent were missing) and returns it. */
+const SESSION_USAGE_DIR = 'session-usage';
+export function ensureSessionUsageDir(): string {
+  const dir = path.join(configDir(), SESSION_USAGE_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function sessionUsageFilePath(sessionId: string): string {
+  return path.join(configDir(), SESSION_USAGE_DIR, `${sessionId}.json`);
+}
+
 /** Best-effort JSON read: a missing file, unreadable file, or malformed
  * JSON all just fall back to `fallback` — the caller shouldn't have to tell
  * "never written yet" apart from "corrupted somehow". */

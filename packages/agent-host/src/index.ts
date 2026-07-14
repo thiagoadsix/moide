@@ -8,6 +8,7 @@ import { ProjectManager } from './project-manager.js';
 import { startServer } from './server.js';
 import { SessionManager, type Subscriber } from './session-manager.js';
 import { SettingsManager } from './settings-manager.js';
+import { startUsageWatcher } from './usage-watcher.js';
 import { WorkspaceManager } from './workspace-manager.js';
 
 const DAEMON_VERSION = '0.1.0';
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
     adapterMap,
     (msg) => broadcast(msg),
     getAdapterLaunchOptions,
+    () => settingsManager.get().contextIndicator.enabled,
   );
   // `projectManager` is referenced by two of `workspaceManager`'s callbacks
   // below but constructed after it — the callbacks only run at request time
@@ -80,6 +82,10 @@ async function main(): Promise<void> {
   // connections, so the first `hello` already reflects both.
   await manager.reconcile();
   await workspaceManager.init();
+
+  // Bridges each session's usage status-file → the session's `usage` bag.
+  // Generic: the watcher forwards raw JSON, the session adapter parses it.
+  const stopUsageWatcher = startUsageWatcher((sessionId, raw) => manager.applyUsage(sessionId, raw));
 
   const token = process.env.AGENT_HOST_TOKEN ?? randomBytes(24).toString('base64url');
   const server = await startServer(token, () => ({
@@ -128,6 +134,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     console.log(`[agent-host] ${signal} — encerrando sessões...`);
     clearInterval(autoSyncTimer);
+    stopUsageWatcher();
     manager.disposeAll();
     server.close();
     removeDaemonInfo();

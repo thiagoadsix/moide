@@ -65,7 +65,19 @@ export interface AgentAdapter {
     name?: string;
     launchOptions?: Record<string, string>;
     extraArgs?: string[];
+    /** The daemon injects `MOIDE_SESSION_ID` + `MOIDE_STATUS_DIR` into the
+     * session env regardless; this flag asks the adapter to also wire up
+     * whatever *it* needs so the agent writes a usage snapshot to
+     * `$MOIDE_STATUS_DIR/$MOIDE_SESSION_ID.json` (Claude Code does this via an
+     * injected `statusLine`). Set from `AppSettings.contextIndicator.enabled`.
+     * An adapter with no usage mechanism just ignores it. */
+    captureUsage?: boolean;
   }): Promise<LaunchSpec>;
+  /** Turns an adapter-native usage snapshot (whatever it wrote to its status
+   * file) into the generic `SessionInfo.usage` bag the UI renders. Optional:
+   * an adapter that produces no usage omits it. Return `null` for an
+   * unparseable/partial snapshot so the daemon keeps the last good value. */
+  parseUsage?(raw: unknown): Record<string, string | number> | null;
   /** Declares this adapter's own Settings UI, if any — omitted (or empty)
    * means no dedicated section beyond the universal "extra arguments"
    * field. The Settings screen renders one section per adapter purely from

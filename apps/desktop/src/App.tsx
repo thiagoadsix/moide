@@ -7,6 +7,7 @@ import type {
   SetupScript,
   WorkspaceInfo,
 } from '@moide/protocol';
+import { DEFAULT_CONTEXT_INDICATOR_FIELDS } from '@moide/protocol';
 import {
   Sidebar,
   type CreateWorkspaceOpts,
@@ -119,6 +120,7 @@ export default function App() {
     worktreeSetup: [],
     setupTrust: {},
     onboarding: { completedTours: {} },
+    contextIndicator: { enabled: false, fields: DEFAULT_CONTEXT_INDICATOR_FIELDS },
   });
   /** Tour completions applied locally, kept so a completion that never reached
    * the daemon (socket down at the time) can be re-sent on the next `hello`
@@ -607,6 +609,7 @@ export default function App() {
               client={client}
               focusedPaneId={focusedPaneId}
               multiplePanes={multiplePanes}
+              contextIndicator={settings.contextIndicator}
               onFocus={setFocusedPaneId}
               onSplit={splitFocusedPane}
               onClose={closeFocusedPane}

@@ -58,6 +58,13 @@ export const SessionInfoSchema = z.object({
   status: SessionStatusSchema,
   exitCode: z.number().nullable(),
   createdAt: z.number(),
+  /** Optional live usage snapshot for this session (context %, model, tokens
+   * window, time, lines...) — a deliberately generic bag so the protocol
+   * stays adapter-agnostic. Each adapter fills whichever keys it can produce
+   * (see `AgentAdapter.parseUsage`); the UI renders only the keys the user
+   * selected in `AppSettings.contextIndicator.fields`. `undefined` until the
+   * agent first reports usage (or when capture is disabled). */
+  usage: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
 });
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
@@ -206,6 +213,40 @@ export const OnboardingSettingsSchema = z.object({
 });
 export type OnboardingSettings = z.infer<typeof OnboardingSettingsSchema>;
 
+/** All selectable pieces of the per-session usage badge, in render order.
+ * Adapter-generic keys — an adapter fills the matching `SessionInfo.usage`
+ * values it can produce; the badge shows only the keys the user enabled. */
+export const CONTEXT_INDICATOR_FIELD_KEYS = [
+  'model',
+  'version',
+  'ctxBar',
+  'ctxPercent',
+  'ctxFree',
+  'ctxWindow',
+  'time',
+  'apiTime',
+  'lines',
+] as const;
+export type ContextIndicatorField = (typeof CONTEXT_INDICATOR_FIELD_KEYS)[number];
+
+/** Sensible default subset shown the first time a user enables the badge. */
+export const DEFAULT_CONTEXT_INDICATOR_FIELDS: ContextIndicatorField[] = [
+  'model',
+  'ctxBar',
+  'ctxPercent',
+  'ctxWindow',
+];
+
+export const ContextIndicatorSettingsSchema = z.object({
+  /** Master switch — default off, the user opts in (see spec CUI-2). */
+  enabled: z.boolean(),
+  /** Which `CONTEXT_INDICATOR_FIELD_KEYS` to render, in list order. Kept as a
+   * loose `string[]` (not an enum) so a field added in a newer build doesn't
+   * make an older `settings.json` fail to parse. */
+  fields: z.array(z.string()),
+});
+export type ContextIndicatorSettings = z.infer<typeof ContextIndicatorSettingsSchema>;
+
 /** User-configurable app settings, persisted daemon-side in `settings.json`
  * (see `agent-host/src/settings-manager.ts`) — shared across every window,
  * unlike UI-only preferences (theme, locale) which live in each window's own
@@ -232,6 +273,14 @@ export const AppSettingsSchema = z.object({
    * has explicitly trusted that repo (VS Code workspace-trust model). Typed
    * paths are never gated. `.default({})` keeps older files parseable. */
   setupTrust: z.record(z.string(), z.boolean()).default({}),
+  /** Native per-session usage badge in the pane header (context %, model,
+   * tokens window, time, lines). Opt-in and field-configurable. Adapter-generic
+   * — the daemon only relays a `SessionInfo.usage` bag; how it's produced is the
+   * adapter's business. `.default(...)` keeps older `settings.json` parseable. */
+  contextIndicator: ContextIndicatorSettingsSchema.default({
+    enabled: false,
+    fields: DEFAULT_CONTEXT_INDICATOR_FIELDS,
+  }),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 

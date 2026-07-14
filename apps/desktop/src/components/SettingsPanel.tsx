@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { FolderOpen, GitBranch, HelpCircle, Monitor, Moon, Plus, Settings as GeneralIcon, Sun, Terminal, X } from 'lucide-react';
+import { FolderOpen, Gauge, GitBranch, HelpCircle, Monitor, Moon, Plus, Settings as GeneralIcon, Sun, Terminal, X } from 'lucide-react';
 import type {
   AdapterInfo,
   AdapterLaunchOptions,
   AppSettings,
+  ContextIndicatorSettings,
   GitSettings,
   SettingsField,
   SettingsFieldOption,
 } from '@moide/protocol';
+import { CONTEXT_INDICATOR_FIELD_KEYS } from '@moide/protocol';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,11 +41,12 @@ import { tours } from '../tours/definitions';
 import { useTour } from '../tours/TourProvider';
 import { cn, ignoreComboboxOutsideInteraction } from '../lib/utils';
 
-type BuiltinSection = 'general' | 'git' | 'help';
+type BuiltinSection = 'general' | 'git' | 'contextIndicator' | 'help';
 
 const BUILTIN_SECTIONS: { id: BuiltinSection; icon: typeof GeneralIcon }[] = [
   { id: 'general', icon: GeneralIcon },
   { id: 'git', icon: GitBranch },
+  { id: 'contextIndicator', icon: Gauge },
   { id: 'help', icon: HelpCircle },
 ];
 
@@ -257,6 +260,13 @@ export function SettingsPanel({
                 />
               ) : null}
 
+              {section === 'contextIndicator' ? (
+                <ContextIndicatorSection
+                  value={settings.contextIndicator}
+                  onChange={(contextIndicator) => onUpdateSettings({ contextIndicator })}
+                />
+              ) : null}
+
               {section === 'help' ? <HelpSection /> : null}
 
               {selectedAdapter ? (
@@ -276,6 +286,63 @@ export function SettingsPanel({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface ContextIndicatorSectionProps {
+  value: ContextIndicatorSettings;
+  onChange(next: ContextIndicatorSettings): void;
+}
+
+/**
+ * Enable + field-select UI for the per-session usage badge. The enable toggle
+ * mirrors the other `Checkbox` rows; the field list toggles membership in the
+ * `fields` string[] (kept in `CONTEXT_INDICATOR_FIELD_KEYS` order regardless of
+ * click order, so the badge and this list always agree). Field rows are dimmed
+ * while the feature is off but stay editable, so the user can pre-configure.
+ */
+function ContextIndicatorSection({ value, onChange }: ContextIndicatorSectionProps) {
+  const { t } = useI18n();
+
+  const toggleField = (key: string, on: boolean) => {
+    const next = on
+      ? CONTEXT_INDICATOR_FIELD_KEYS.filter((k) => k === key || value.fields.includes(k))
+      : value.fields.filter((k) => k !== key);
+    onChange({ ...value, fields: next });
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-3 py-1.5">
+        <div className="min-w-0">
+          <span className={rowLabelClass}>{t('settings.contextIndicator.enable.label')}</span>
+          <span className={rowHintClass}>{t('settings.contextIndicator.enable.hint')}</span>
+        </div>
+        <Checkbox
+          checked={value.enabled}
+          onCheckedChange={(checked) => onChange({ ...value, enabled: checked === true })}
+        />
+      </div>
+
+      <div className={cn('flex flex-col gap-1', !value.enabled && 'opacity-60')}>
+        <span className={rowLabelClass}>{t('settings.contextIndicator.fields.label')}</span>
+        <span className={cn(rowHintClass, 'mb-1')}>{t('settings.contextIndicator.fields.hint')}</span>
+        {CONTEXT_INDICATOR_FIELD_KEYS.map((key) => (
+          <label
+            key={key}
+            className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sidebar-accent"
+          >
+            <Checkbox
+              checked={value.fields.includes(key)}
+              onCheckedChange={(checked) => toggleField(key, checked === true)}
+            />
+            <span className="text-[12.5px] text-foreground">
+              {t(`settings.contextIndicator.field.${key}`)}
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 
