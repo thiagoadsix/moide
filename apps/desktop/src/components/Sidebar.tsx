@@ -19,6 +19,8 @@ import {
 } from '@moide/protocol';
 import { isTauriEnv, type ConnState } from '../lib/daemon';
 import { SESSION_DRAG_MIME_TYPE } from '../lib/pane-tree';
+import { UsageRing } from './UsageRing';
+import { ctxBarColor, ctxTextColor, peakContextUsage, sessionCtxPercent } from '../lib/usage';
 import { useI18n } from '../i18n/I18nProvider';
 import { LOCALES } from '../i18n/translations';
 import { useLocaleFade } from '../i18n/useLocaleFade';
@@ -367,6 +369,10 @@ export function Sidebar(props: Props) {
     onUpdateSettings,
   } = props;
   const { locale, setLocale, t } = useI18n();
+  // Global context rollup for the footer — the running session closest to its
+  // limit, so the user is warned even without opening its pane. Null when the
+  // feature is off or nothing is reporting context yet.
+  const contextPeak = settings.contextIndicator.enabled ? peakContextUsage(sessions) : null;
 
   // Recomputed on every render (including a locale switch, since `t` is a
   // new function reference from `useI18n()` whenever `locale` changes) —
@@ -1007,6 +1013,14 @@ export function Sidebar(props: Props) {
                       ) : (
                         <span className={sessionTitleClass}>{session.title}</span>
                       )}
+                      {!isRenaming && settings.contextIndicator.enabled && sessionCtxPercent(session) !== undefined ? (
+                        <span
+                          className="flex-none"
+                          title={t('sidebar.usage.rowTooltip', { pct: String(sessionCtxPercent(session)) })}
+                        >
+                          <UsageRing pct={sessionCtxPercent(session)!} size={13} />
+                        </span>
+                      ) : null}
                       {!isRenaming ? (
                         <span
                           className={adapterTagClass(session.status === 'running')}
@@ -1330,6 +1344,31 @@ export function Sidebar(props: Props) {
               ))}
             </div>
           </div>
+
+          {contextPeak ? (
+            <button
+              type="button"
+              onClick={() => props.onSelect(contextPeak.session.id)}
+              title={t('sidebar.usage.aggregateTooltip', { count: String(contextPeak.count) })}
+              className="flex items-center gap-2 rounded-md border border-border bg-muted px-2 py-[6px] text-left transition-colors duration-[120ms] ease hover:border-dim"
+            >
+              <span className="flex-none text-[10px] font-semibold uppercase tracking-[0.06em] text-dim">ctx</span>
+              <span className="flex h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-card">
+                <span
+                  className={cn('h-full rounded-full transition-[width]', ctxBarColor(contextPeak.pct))}
+                  style={{ width: `${Math.min(100, Math.max(0, contextPeak.pct))}%` }}
+                />
+              </span>
+              <span className={cn('flex-none font-mono text-[11px] font-semibold tabular-nums', ctxTextColor(contextPeak.pct))}>
+                {contextPeak.pct}%
+              </span>
+              {contextPeak.count > 1 ? (
+                <span className="flex-none rounded-full border border-border px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+                  {contextPeak.count}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
 
           <div className="flex items-center justify-center rounded-md border border-border bg-muted px-2 py-[7px]">
             <span className="flex size-[26px] flex-none items-center justify-center rounded-sm border border-border bg-card">

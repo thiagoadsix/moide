@@ -224,6 +224,8 @@ const en: Dict = {
   'pane.usage.used': 'used',
   'pane.usage.contextWindow': 'Context window',
   'pane.usage.ariaLabel': 'Session usage — click for details',
+  'sidebar.usage.rowTooltip': '{{pct}}% context used',
+  'sidebar.usage.aggregateTooltip': 'Highest context in use across {{count}} session(s) — click to open it',
   'settings.section.contextIndicator': 'Context indicator',
   'settings.contextIndicator.enable.label': 'Show context indicator',
   'settings.contextIndicator.enable.hint':
@@ -496,6 +498,8 @@ const ptBR: Dict = {
   'pane.usage.used': 'usado',
   'pane.usage.contextWindow': 'Janela de contexto',
   'pane.usage.ariaLabel': 'Uso da sessão — clique para detalhes',
+  'sidebar.usage.rowTooltip': '{{pct}}% do contexto usado',
+  'sidebar.usage.aggregateTooltip': 'Maior uso de contexto entre {{count}} sessão(ões) — clique para abrir',
   'settings.section.contextIndicator': 'Indicador de contexto',
   'settings.contextIndicator.enable.label': 'Mostrar indicador de contexto',
   'settings.contextIndicator.enable.hint':
