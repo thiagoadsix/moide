@@ -7,6 +7,7 @@
     "dev": "tauri dev",
     "dev:ui": "concurrently -k -n daemon,web -c yellow,cyan \"pnpm --filter @moide/agent-host dev\" \"vite\"",
     "build:ui": "vite build",
+    "prepare-sidecar": "node src-tauri/scripts/prepare-sidecar.mjs",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -39,6 +40,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.2.0",
     "concurrently": "^10.0.3",
+    "esbuild": "^0.25.0",
     "shadcn": "^4.13.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.6",

@@ -1,18 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "moIDE",
+  "productName": "moide",
   "version": "0.1.0",
   "identifier": "com.example.moide",
   "build": {
     "beforeDevCommand": "pnpm dev:ui",
     "devUrl": "http://localhost:5273",
-    "beforeBuildCommand": "pnpm build:ui",
+    "beforeBuildCommand": "pnpm build:ui && pnpm prepare-sidecar",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "moIDE",
+        "title": "moide",
         "width": 1240,
         "height": 800,
         "minWidth": 900,
@@ -30,6 +30,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "externalBin": [
+      "binaries/node"
+    ],
+    "resources": [
+      "sidecar/**/*"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

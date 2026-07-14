@@ -3,5 +3,5 @@
 // (or any script with a pre* hook, see the root package.json).
 
 export const APP_DIR_NAME = "moide";
-export const APP_DISPLAY_NAME = "moIDE";
+export const APP_DISPLAY_NAME = "moide";
 export const APP_BUNDLE_IDENTIFIER = "com.example.moide";

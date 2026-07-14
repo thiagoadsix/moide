@@ -1,10 +1,19 @@
 use serde_json::Value;
 use std::fs;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use tauri::path::BaseDirectory;
+use tauri::{Manager, RunEvent};
 
 // Generated at build time from `app.config.json` (monorepo root) by
 // `build.rs` — see that file for why Rust can't just import the TS
 // constant. Exposes `APP_DIR_NAME` and `APP_DISPLAY_NAME`.
 include!(concat!(env!("OUT_DIR"), "/app_config.rs"));
+
+/// Holds the bundled Node daemon child so we can kill it when the app exits.
+/// In `tauri dev` the daemon is started by `beforeDevCommand` instead, so this
+/// stays `None`; only release builds spawn the sidecar (see `spawn_daemon`).
+struct DaemonChild(Mutex<Option<Child>>);
 
 /// Returns the contents of daemon.json (port, token, pid...) so the
 /// frontend can discover where agent-host is listening. The file is
@@ -30,11 +39,88 @@ fn daemon_info() -> Result<Value, String> {
     serde_json::from_str::<Value>(&raw).map_err(|e| format!("invalid daemon.json: {e}"))
 }
 
+/// Launch the bundled `agent-host` daemon (`node sidecar/daemon.cjs`). The Node
+/// runtime is shipped as a Tauri `externalBin`, so at runtime it sits next to
+/// the app's main binary (`Contents/MacOS/node`); the daemon bundle + its
+/// node-pty tree live under `Contents/Resources/sidecar/`. Release builds only
+/// — in dev the daemon runs via `beforeDevCommand`. Best-effort: on any failure
+/// the app still opens and the UI just stays in its "connecting…" retry loop.
+fn spawn_daemon(app: &tauri::AppHandle) {
+    let daemon = match app
+        .path()
+        .resolve("sidecar/daemon.cjs", BaseDirectory::Resource)
+    {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("moIDE: cannot resolve bundled daemon.cjs: {e}");
+            return;
+        }
+    };
+
+    // Tauri's resource copy can drop the exec bit, but node-pty's spawn-helper
+    // must stay executable or PTY creation fails. Re-assert +x, ignoring errors
+    // (the file may already be correct, or the bundle read-only for this user).
+    #[cfg(unix)]
+    for arch in ["darwin-arm64", "darwin-x64"] {
+        if let Ok(helper) = app.path().resolve(
+            format!("sidecar/node_modules/@lydell/node-pty-{arch}/spawn-helper"),
+            BaseDirectory::Resource,
+        ) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&helper, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    // The `externalBin` Node runtime is copied next to the main executable with
+    // its target-triple suffix stripped, i.e. `<MacOS>/node`.
+    let node = match std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("node")))
+    {
+        Some(n) => n,
+        None => {
+            eprintln!("moIDE: cannot locate bundled node runtime");
+            return;
+        }
+    };
+
+    // stdio -> null: nothing reads the daemon's output, and leaving a pipe
+    // unread would eventually block its writes.
+    match Command::new(&node)
+        .arg(&daemon)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => {
+            app.state::<DaemonChild>().0.lock().unwrap().replace(child);
+        }
+        Err(e) => eprintln!("moIDE: failed to spawn daemon: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(DaemonChild(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![daemon_info])
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| panic!("failed to start {APP_DISPLAY_NAME}: {e}"));
+        .setup(|app| {
+            // Dev runs the daemon via beforeDevCommand; only release bundles
+            // ship and launch the sidecar themselves.
+            if !cfg!(debug_assertions) {
+                spawn_daemon(&app.handle().clone());
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| panic!("failed to start {APP_DISPLAY_NAME}: {e}"))
+        .run(|app, event| {
+            // Kill the daemon we spawned so it doesn't outlive the window.
+            if let RunEvent::Exit = event {
+                if let Some(mut child) = app.state::<DaemonChild>().0.lock().unwrap().take() {
+                    let _ = child.kill();
+                }
+            }
+        });
 }
