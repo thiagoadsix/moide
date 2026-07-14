@@ -37,8 +37,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { LOCALES, type Locale } from '../i18n/translations';
 import { useTheme, type ThemePreference } from '../theme/ThemeProvider';
 import { TERMINAL_FONT_SIZES, useTerminalPrefs } from '../theme/TerminalPrefsProvider';
-import { tours } from '../tours/definitions';
-import { useTour } from '../tours/TourProvider';
+import { tours, useTour } from '../tours';
 import { cn, ignoreComboboxOutsideInteraction } from '../lib/utils';
 
 type BuiltinSection = 'general' | 'git' | 'contextIndicator' | 'help';

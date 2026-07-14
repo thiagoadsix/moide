@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/I18nProvider';
-import { useTour } from './TourProvider';
+import { useTour } from '../context/TourProvider';
 
 // Padding drawn around the highlighted target, in px.
 const SPOTLIGHT_PADDING = 8;

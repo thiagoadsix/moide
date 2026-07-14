@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import type { TourDefinition, TourStep } from '../types';
+import type { TourDefinition, TourStep } from '../core/types';
 import {
   isTourCompleted,
   markTourCompleted,
   firstVisibleStepFrom,
   lastVisibleStepUpTo,
   hasNoVisibleSteps,
-} from '../engine';
+} from '../core/engine';
 
 // Minimal step factory — only `target` matters for the engine's visibility logic.
 function step(target: string): TourStep {

@@ -13,7 +13,7 @@ import { XIcon, type XIconHandle } from './ui/icons/x';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
 import { Button } from './ui/button';
 import { useI18n } from '../i18n/I18nProvider';
-import { useContextualTour } from '../tours/useContextualTour';
+import { useContextualTour } from '../tours';
 import { cn, stripStatusGlyph } from '../lib/utils';
 
 /** Where a dragged sidebar session lands relative to a pane — `center`

@@ -35,11 +35,8 @@ import {
 } from './lib/pane-tree';
 import { useI18n } from './i18n/I18nProvider';
 import { shellSingleQuote } from './lib/utils';
-import { TourProvider } from './tours/TourProvider';
-import { TourOverlay } from './tours/TourOverlay';
-import { WelcomeDialog } from './tours/WelcomeDialog';
-import { tours } from './tours/definitions';
-import type { TourActions } from './tours/types';
+import { TourProvider, TourOverlay, WelcomeDialog, tours } from './tours';
+import type { TourActions } from './tours';
 
 /** Files bigger than this are rejected before ever reading their bytes —
  * matches `MAX_DROP_FILE_BYTES` in the daemon's `SessionManager.dropFile`,

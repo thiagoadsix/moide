@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { TourActions, TourDefinition } from './types';
+import type { TourActions, TourDefinition } from '../core/types';
 import {
   firstVisibleStepFrom,
   hasNoVisibleSteps,
   isTourCompleted,
   lastVisibleStepUpTo,
-} from './engine';
+} from '../core/engine';
 
 // Thin React wrapper over the pure tour engine. All navigation rules live in
 // `engine.ts`; this provider only holds the active-tour state, injects DOM

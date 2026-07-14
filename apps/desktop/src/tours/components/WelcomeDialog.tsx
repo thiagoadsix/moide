@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useTour } from './TourProvider';
+import { useTour } from '../context/TourProvider';
 
 // First-run offer to take the onboarding tour. `ready` is passed by App so the
 // dialog never flashes before the real completion state (daemon settings) has
