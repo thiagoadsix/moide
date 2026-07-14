@@ -11,7 +11,7 @@
     "pretauri": "node scripts/generate-app-config.mjs",
     "tauri": "pnpm --filter @moide/desktop exec tauri",
     "predaemon": "node scripts/generate-app-config.mjs",
-    "daemon": "pnpm --filter @moide/agent-host dev",
+    "daemon": "cross-env MOIDE_DIR_NAME=moide-dev pnpm --filter @moide/agent-host dev",
     "pretypecheck": "node scripts/generate-app-config.mjs",
     "typecheck": "pnpm -r typecheck",
     "prebuild": "node scripts/generate-app-config.mjs",
@@ -21,6 +21,9 @@
     "apps/*",
     "packages/*"
   ],
+  "devDependencies": {
+    "cross-env": "^7.0.3"
+  },
   "engines": {
     "node": ">=20"
   }

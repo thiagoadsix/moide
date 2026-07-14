@@ -16,13 +16,16 @@ import { APP_DIR_NAME } from '@moide/protocol';
 
 function configDir() {
   const home = os.homedir();
+  // Mirror config.ts: `MOIDE_DIR_NAME` isolates dev (`moide-dev`, set by the
+  // `daemon`/`dev` scripts) from prod (`moide`), and per-worktree instances.
+  const dirName = process.env.MOIDE_DIR_NAME?.trim() || APP_DIR_NAME;
   if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), APP_DIR_NAME);
+    return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), dirName);
   }
   if (process.platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', APP_DIR_NAME);
+    return path.join(home, 'Library', 'Application Support', dirName);
   }
-  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), APP_DIR_NAME);
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), dirName);
 }
 
 const infoPath = path.join(configDir(), 'daemon.json');
