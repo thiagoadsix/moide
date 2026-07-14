@@ -10,8 +10,8 @@ import {
   type SetupScript,
   type WorkspaceInfo,
 } from '@moide/protocol';
-import { readJsonFile, workspacesFilePath, writeJsonFile } from './config.js';
-import * as git from './git.js';
+import { readJsonFile, workspacesFilePath, writeJsonFile } from '../lib/config.js';
+import * as git from '../lib/git.js';
 import type { SessionManager, Subscriber } from './session-manager.js';
 
 export class WorkspaceError extends Error {

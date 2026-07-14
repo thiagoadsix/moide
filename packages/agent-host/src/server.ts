@@ -7,10 +7,10 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from '@moide/protocol';
-import { ProjectError, ProjectManager } from './project-manager.js';
-import { SessionError, SessionManager, type Subscriber } from './session-manager.js';
-import { SettingsManager } from './settings-manager.js';
-import { WorkspaceError, WorkspaceManager } from './workspace-manager.js';
+import { ProjectError, ProjectManager } from './managers/project-manager.js';
+import { SessionError, SessionManager, type Subscriber } from './managers/session-manager.js';
+import { SettingsManager } from './managers/settings-manager.js';
+import { WorkspaceError, WorkspaceManager } from './managers/workspace-manager.js';
 
 export interface ServerContext {
   daemonVersion: string;

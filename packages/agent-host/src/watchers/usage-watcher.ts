@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureSessionUsageDir } from './config.js';
+import { ensureSessionUsageDir } from '../lib/config.js';
 
 /** How long to wait after the last write before reading a session's status
  * file — the agent may rewrite it several times a second (Claude's statusLine

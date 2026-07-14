@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { ProjectInfo } from '@moide/protocol';
-import { projectsFilePath, readJsonFile, writeJsonFile } from './config.js';
+import { projectsFilePath, readJsonFile, writeJsonFile } from '../lib/config.js';
 import type { Subscriber } from './session-manager.js';
 
 export class ProjectError extends Error {

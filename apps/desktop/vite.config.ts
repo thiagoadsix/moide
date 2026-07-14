@@ -25,7 +25,7 @@ function appDirName(): string {
 /**
  * Resolves the daemon's config dir the same way the daemon (config.ts) and the
  * Rust side (`dirs::config_dir()`) do — so the dev server reads the SAME
- * daemon.json the daemon just wrote. Kept in sync with agent-host/src/config.ts.
+ * daemon.json the daemon just wrote. Kept in sync with agent-host/src/lib/config.ts.
  */
 function daemonInfoPath(): string {
   const home = os.homedir();

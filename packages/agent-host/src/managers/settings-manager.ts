@@ -1,5 +1,5 @@
 import { DEFAULT_CONTEXT_INDICATOR_FIELDS, type AppSettings } from '@moide/protocol';
-import { readJsonFile, settingsFilePath, writeJsonFile } from './config.js';
+import { readJsonFile, settingsFilePath, writeJsonFile } from '../lib/config.js';
 import type { Subscriber } from './session-manager.js';
 
 const DEFAULT_SETTINGS: AppSettings = {

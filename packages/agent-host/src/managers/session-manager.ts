@@ -4,15 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter } from '@moide/adapters';
 import type { AdapterLaunchOptions, ServerMessage, SessionInfo } from '@moide/protocol';
-import type { BackendSession, SessionBackendDriver } from './backends/types.js';
+import type { BackendSession, SessionBackendDriver } from '../backends/types.js';
 import {
   ensureSessionUsageDir,
   readJsonFile,
   sessionUsageFilePath,
   sessionsFilePath,
   writeJsonFile,
-} from './config.js';
-import { createTitleWatcher } from './title-watcher.js';
+} from '../lib/config.js';
+import { createTitleWatcher } from '../watchers/title-watcher.js';
 
 /** Máximo de scrollback guardado por sessão para replay no attach (~200 KB). */
 const MAX_BUFFER_CHARS = 200_000;

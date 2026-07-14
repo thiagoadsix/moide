@@ -3,13 +3,13 @@ import { builtinAdapters, type AgentAdapter } from '@moide/adapters';
 import { PROTOCOL_VERSION, type AdapterInfo, type AdapterLaunchOptions } from '@moide/protocol';
 import { ptyDriver } from './backends/pty.js';
 import { detectTmux, tmuxDriver } from './backends/tmux.js';
-import { removeDaemonInfo, writeDaemonInfo } from './config.js';
-import { ProjectManager } from './project-manager.js';
+import { removeDaemonInfo, writeDaemonInfo } from './lib/config.js';
+import { ProjectManager } from './managers/project-manager.js';
 import { startServer } from './server.js';
-import { SessionManager, type Subscriber } from './session-manager.js';
-import { SettingsManager } from './settings-manager.js';
-import { startUsageWatcher } from './usage-watcher.js';
-import { WorkspaceManager } from './workspace-manager.js';
+import { SessionManager, type Subscriber } from './managers/session-manager.js';
+import { SettingsManager } from './managers/settings-manager.js';
+import { startUsageWatcher } from './watchers/usage-watcher.js';
+import { WorkspaceManager } from './managers/workspace-manager.js';
 
 const DAEMON_VERSION = '0.1.0';
 /** How often the auto-sync timer wakes up to check whether a sweep is due —
