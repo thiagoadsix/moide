@@ -7,8 +7,9 @@ import { intentionallyKilledSessions } from '../lib/killed-sessions';
 import { TerminalView } from './Terminal';
 import { Lamp } from './Lamp';
 import { Plus, RotateCcw, SquareTerminal } from 'lucide-react';
-import { SplitHorizontalIcon, SplitVerticalIcon } from './icons';
-import { XIcon, type XIconHandle } from './ui/x';
+import { SplitHorizontalIcon } from './ui/icons/split-horizontal';
+import { SplitVerticalIcon } from './ui/icons/split-vertical';
+import { XIcon, type XIconHandle } from './ui/icons/x';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
 import { Button } from './ui/button';
 import { useI18n } from '../i18n/I18nProvider';
@@ -145,7 +146,7 @@ function LeafPaneView({
           onSplit(node.id, 'horizontal');
         }}
       >
-        <SplitHorizontalIcon className="size-3.5" />
+        <SplitHorizontalIcon size={14} />
       </Button>
       <Button
         type="button"
@@ -158,7 +159,7 @@ function LeafPaneView({
           onSplit(node.id, 'vertical');
         }}
       >
-        <SplitVerticalIcon className="size-3.5" />
+        <SplitVerticalIcon size={14} />
       </Button>
       {multiplePanes ? (
         <Button

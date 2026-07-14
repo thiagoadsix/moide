@@ -75,15 +75,16 @@ import {
   SidebarRail,
   SidebarSeparator,
 } from './ui/sidebar';
-import { FolderIcon, PencilIcon } from './icons';
-import { ChevronLeftIcon } from './ui/chevron-left';
-import { GitBranchIcon, type GitBranchIconHandle } from './ui/git-branch';
-import { EarthIcon } from './ui/earth';
-import { PlusIcon, type PlusIconHandle } from './ui/plus';
-import { FolderPlusIcon, type FolderPlusIconHandle } from './ui/folder-plus';
-import { FolderOpenIcon, type FolderOpenIconHandle } from './ui/folder-open';
-import { RefreshCwIcon, type RefreshCwIconHandle } from './ui/refresh-cw';
-import { XIcon, type XIconHandle } from './ui/x';
+import { FolderIcon } from './ui/icons/folder';
+import { PencilIcon } from './ui/icons/pencil';
+import { ChevronLeftIcon } from './ui/icons/chevron-left';
+import { GitBranchIcon, type GitBranchIconHandle } from './ui/icons/git-branch';
+import { EarthIcon } from './ui/icons/earth';
+import { PlusIcon, type PlusIconHandle } from './ui/icons/plus';
+import { FolderPlusIcon, type FolderPlusIconHandle } from './ui/icons/folder-plus';
+import { FolderOpenIcon, type FolderOpenIconHandle } from './ui/icons/folder-open';
+import { RefreshCwIcon, type RefreshCwIconHandle } from './ui/icons/refresh-cw';
+import { XIcon, type XIconHandle } from './ui/icons/x';
 import { Lamp } from './Lamp';
 import { SettingsPanel } from './SettingsPanel';
 import { generateRandomName } from '../lib/random-name';
@@ -1066,7 +1067,7 @@ export function Sidebar(props: Props) {
                             startRename(session);
                           }}
                         >
-                          <PencilIcon className="size-3" />
+                          <PencilIcon size={12} />
                         </Button>
                       ) : null}
                       {!isRenaming ? (
@@ -1202,7 +1203,7 @@ export function Sidebar(props: Props) {
 
             <SidebarSeparator className="my-2" />
             <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
-              <FolderIcon className="size-3 flex-none opacity-60" />
+              <FolderIcon size={12} className="flex-none opacity-60" />
               <span>{t('workspace.projects.label')}</span>
             </SidebarGroupLabel>
 
@@ -1256,7 +1257,7 @@ export function Sidebar(props: Props) {
                                 projectCollapsed && 'group-hover/proj:text-foreground',
                               )}
                             />
-                            <FolderIcon className="size-[13px] flex-none opacity-75" />
+                            <FolderIcon size={13} className="flex-none opacity-75" />
                             <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={project.repoPath}>
                               {project.name}
                             </span>

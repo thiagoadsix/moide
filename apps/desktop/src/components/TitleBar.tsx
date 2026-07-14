@@ -6,12 +6,12 @@ import { INSTANCE_TAG, INSTANCE_COLOR } from '../lib/instance';
 import { isTauriEnv } from '../lib/daemon';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSidebar } from './ui/sidebar';
-import { RestoreIcon } from './icons';
-import { XIcon, type XIconHandle } from './ui/x';
-import { MaximizeIcon, type MaximizeIconHandle } from './ui/maximize';
-import { MinimizeIcon, type MinimizeIconHandle } from './ui/minimize';
-import { PanelLeftCloseIcon, type PanelLeftCloseIconHandle } from './ui/panel-left-close';
-import { PanelLeftOpenIcon, type PanelLeftOpenIconHandle } from './ui/panel-left-open';
+import { RestoreIcon } from './ui/icons/restore';
+import { XIcon, type XIconHandle } from './ui/icons/x';
+import { MaximizeIcon, type MaximizeIconHandle } from './ui/icons/maximize';
+import { MinimizeIcon, type MinimizeIconHandle } from './ui/icons/minimize';
+import { PanelLeftCloseIcon, type PanelLeftCloseIconHandle } from './ui/icons/panel-left-close';
+import { PanelLeftOpenIcon, type PanelLeftOpenIconHandle } from './ui/icons/panel-left-open';
 
 /** No official low-effort Tauri API for this without pulling in the OS
  * plugin — UA/platform sniffing is the standard lightweight workaround for
@@ -96,7 +96,7 @@ export function TitleBar() {
       onMouseLeave={() => maximizeIconRef.current?.stopAnimation()}
     >
       {maximized ? (
-        <RestoreIcon className="size-[13px]" />
+        <RestoreIcon size={13} />
       ) : (
         <MaximizeIcon ref={maximizeIconRef} size={13} />
       )}
