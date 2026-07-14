@@ -210,6 +210,22 @@ export const claudeCodeAdapter: AgentAdapter = {
     if (linesAdded !== undefined) bag.linesAdded = linesAdded;
     const linesRemoved = numOf(cost.total_lines_removed);
     if (linesRemoved !== undefined) bag.linesRemoved = linesRemoved;
+
+    // Plan usage limits — account-wide, same across sessions. Captured
+    // GENERICALLY: every `rate_limits` child with a `used_percentage` becomes an
+    // entry, so a limit added later (e.g. a per-model Fable window) flows through
+    // on its own with no code change — the UI renders whatever keys arrive.
+    // Serialized to one bag key since the generic bag is flat string|number.
+    const rateLimits = asRecord(root.rate_limits);
+    const limits: Array<{ key: string; pct: number; reset: number | null }> = [];
+    for (const [key, value] of Object.entries(rateLimits)) {
+      const entry = asRecord(value);
+      const pct = numOf(entry.used_percentage);
+      if (pct === undefined) continue;
+      limits.push({ key, pct: Math.round(pct), reset: numOf(entry.resets_at) ?? null });
+    }
+    if (limits.length) bag.rateLimits = JSON.stringify(limits);
+
     return bag;
   },
 };
