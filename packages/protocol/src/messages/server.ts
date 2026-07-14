@@ -1,0 +1,126 @@
+import { z } from 'zod';
+import {
+  AdapterInfoSchema,
+  SessionInfoSchema,
+  WorkspaceInfoSchema,
+  ProjectInfoSchema,
+  SetupScriptSchema,
+  AppSettingsSchema,
+} from '../entities.js';
+
+// ---------------------------------------------------------------------------
+// Daemon -> Client
+// ---------------------------------------------------------------------------
+
+export const ServerMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('hello'),
+    protocolVersion: z.number(),
+    daemonVersion: z.string(),
+    backend: z.enum(['pty', 'tmux']),
+    adapters: z.array(AdapterInfoSchema),
+    sessions: z.array(SessionInfoSchema),
+    /** Last-known cached status — the client should follow up with a
+     * `workspace.list` request for a freshly-recomputed read. */
+    workspaces: z.array(WorkspaceInfoSchema),
+    projects: z.array(ProjectInfoSchema),
+    settings: AppSettingsSchema,
+  }),
+  z.object({
+    type: z.literal('session.created'),
+    requestId: z.string(),
+    session: SessionInfoSchema,
+  }),
+  z.object({
+    type: z.literal('session.dropFile.result'),
+    requestId: z.string(),
+    path: z.string(),
+  }),
+  z.object({
+    type: z.literal('session.list.result'),
+    requestId: z.string(),
+    sessions: z.array(SessionInfoSchema),
+  }),
+  /** Recent scrollback sent right after an attach. */
+  z.object({ type: z.literal('session.replay'), sessionId: z.string(), data: z.string() }),
+  z.object({ type: z.literal('session.output'), sessionId: z.string(), data: z.string() }),
+  z.object({
+    type: z.literal('session.exit'),
+    sessionId: z.string(),
+    exitCode: z.number().nullable(),
+  }),
+  z.object({ type: z.literal('session.updated'), session: SessionInfoSchema }),
+  z.object({ type: z.literal('session.removed'), sessionId: z.string() }),
+  z.object({
+    type: z.literal('workspace.created'),
+    requestId: z.string(),
+    workspace: WorkspaceInfoSchema,
+    session: SessionInfoSchema,
+  }),
+  z.object({
+    type: z.literal('workspace.list.result'),
+    requestId: z.string(),
+    workspaces: z.array(WorkspaceInfoSchema),
+  }),
+  z.object({
+    type: z.literal('workspace.branches.result'),
+    requestId: z.string(),
+    branches: z.array(z.string()),
+  }),
+  /** Reply to `setup.resolve` — `scripts` is what would actually run (given
+   * current trust), `hasUntrustedCommitted` flags that committed scripts
+   * exist but are being withheld until the repo is trusted. */
+  z.object({
+    type: z.literal('setup.resolved'),
+    requestId: z.string(),
+    scripts: z.array(SetupScriptSchema),
+    hasUntrustedCommitted: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('workspace.initRepo.result'),
+    requestId: z.string(),
+    repoPath: z.string(),
+  }),
+  /** Direct reply to `workspace.sync` — `conflicts` lists the paths still
+   * marked unmerged when a rebase stops on a conflict (empty when `ok`). */
+  z.object({
+    type: z.literal('workspace.sync.result'),
+    requestId: z.string(),
+    workspaceId: z.string(),
+    ok: z.boolean(),
+    ahead: z.number(),
+    behind: z.number(),
+    dirty: z.boolean(),
+    conflicts: z.array(z.string()),
+  }),
+  /** Broadcast whenever a workspace's status changes (e.g. after a sync). */
+  z.object({ type: z.literal('workspace.updated'), workspace: WorkspaceInfoSchema }),
+  z.object({ type: z.literal('workspace.removed'), workspaceId: z.string() }),
+  /** `requestId` is present when this is the direct reply to `project.add`;
+   * absent when broadcast as a side effect of auto-pinning a repo the first
+   * time a workspace is created against it. */
+  z.object({
+    type: z.literal('project.added'),
+    requestId: z.string().optional(),
+    project: ProjectInfoSchema,
+  }),
+  /** Broadcast whenever a project's stored data changes (e.g. its
+   * `setupScripts` were edited). */
+  z.object({ type: z.literal('project.updated'), project: ProjectInfoSchema }),
+  z.object({ type: z.literal('project.removed'), projectId: z.string() }),
+  /** Broadcast whenever `settings.update` is processed — see its doc comment
+   * on `ClientMessageSchema`. */
+  z.object({ type: z.literal('settings.updated'), settings: AppSettingsSchema }),
+  z.object({
+    type: z.literal('error'),
+    requestId: z.string().optional(),
+    code: z.string(),
+    /** English fallback for codes the UI has no translated copy for. */
+    message: z.string(),
+    /** Interpolation values for the UI's own translated copy of known error
+     * codes (see `translations.ts`) — the daemon doesn't know the user's
+     * locale, so it can't localize `message` itself. */
+    params: z.record(z.string(), z.string()).optional(),
+  }),
+]);
+export type ServerMessage = z.infer<typeof ServerMessageSchema>;

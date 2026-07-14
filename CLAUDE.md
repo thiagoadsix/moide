@@ -44,10 +44,14 @@ packages/agent-host  (Node/TS daemon, "agent-host")
                        handles SIGINT/SIGTERM cleanup
   src/server.ts        WebSocket server (127.0.0.1 only, port 0 = OS-assigned, token-gated),
                        routes ClientMessage -> SessionManager calls -> ServerMessage replies
-  src/session-manager.ts   owns all sessions: create/attach/detach/input/resize/kill/remove,
+  src/managers/        domain state owners; each broadcasts changes to its subscribers
+    session-manager.ts   owns all sessions: create/attach/detach/input/resize/kill/remove,
                        per-session ~200KB scrollback ring buffer for replay-on-attach
-  src/config.ts         OS config dir resolution + daemon.json read/write (must mirror the
-                       Rust side's `dirs::config_dir()` exactly)
+    project-manager.ts / workspace-manager.ts / settings-manager.ts   persisted state
+  src/watchers/        fs watchers: title-watcher (OSC terminal title) + usage-watcher
+                       (Claude statusLine context-usage capture -> SessionInfo.usage)
+  src/lib/             infra: config.ts (OS config dir + daemon.json read/write — must mirror
+                       the Rust side's `dirs::config_dir()` exactly) + git.ts (worktree ops)
   src/backends/         SessionBackendDriver abstraction — sessions never talk to node-pty
                        or tmux directly
     types.ts            SessionBackendDriver / BackendSession contracts
@@ -65,9 +69,14 @@ packages/adapters   (agent extensibility point)
   src/index.ts          builtinAdapters registry — this is where a new agent gets registered
 
 packages/protocol   (the contract between UI and daemon)
-  src/index.ts             zod schemas for every WebSocket message in both directions
-                           (ClientMessage / ServerMessage), DaemonInfo shape, and shared
-                           constants (APP_DIR_NAME, PROTOCOL_VERSION, DAEMON_INFO_FILE)
+  src/index.ts             barrel — the single `@moide/protocol` entry point;
+                           re-exports the modules below (consumers never deep-import)
+  src/constants.ts         PROTOCOL_VERSION, DAEMON_INFO_FILE, APP_* re-exports
+  src/entities.ts          domain zod schemas (SessionInfo, WorkspaceInfo, ProjectInfo,
+                           AdapterInfo, AppSettings, DaemonInfo…) + slugBranch
+  src/messages/            the two discriminated unions: client.ts (ClientMessage),
+                           server.ts (ServerMessage)
+  src/parse.ts             parseClientMessage / parseServerMessage / safeJsonParse
   src/app-config.generated.ts   generated from app.config.json — do not hand-edit, see below
 ```
 

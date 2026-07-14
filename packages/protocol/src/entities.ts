@@ -1,0 +1,281 @@
+import { z } from 'zod';
+
+// ---------------------------------------------------------------------------
+// Entities — the domain schemas the wire messages are built from. Pure zod
+// (no protocol constants), so the messages/ unions and any consumer can import
+// these without pulling in the rest of the contract.
+// ---------------------------------------------------------------------------
+
+export const SessionStatusSchema = z.enum(['running', 'exited']);
+export type SessionStatus = z.infer<typeof SessionStatusSchema>;
+
+/** Where a resolved worktree setup script came from — drives the
+ * create-dialog's transparency list and the "untrusted, needs trust"
+ * gating (only `committed` scripts, which arrive via `git pull`, are
+ * gated; `global`/`project` paths were typed by the user, so they're
+ * trusted by provenance). See `WorkspaceManager.resolveSetup`. */
+export const SetupSourceSchema = z.enum(['global', 'project', 'committed']);
+export type SetupSource = z.infer<typeof SetupSourceSchema>;
+
+/** One resolved setup script — an absolute path plus which source list it
+ * came from. */
+export const SetupScriptSchema = z.object({
+  path: z.string(),
+  source: SetupSourceSchema,
+});
+export type SetupScript = z.infer<typeof SetupScriptSchema>;
+
+/** Turns a branch name into a filesystem-safe folder name (e.g.
+ * `feature/login` -> `feature-login`) used both by the daemon (the sole
+ * authority on where a worktree actually lives, under `.worktrees/`) and by
+ * the UI (to render an accurate preview before submitting) — shared here so
+ * the two never compute different slugs for the same branch. */
+export function slugBranch(branch: string): string {
+  return branch.trim().replace(/[^a-zA-Z0-9._-]+/g, '-') || 'workspace';
+}
+
+export const SessionInfoSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  adapterId: z.string(),
+  cwd: z.string(),
+  command: z.string(),
+  backend: z.enum(['pty', 'tmux']),
+  status: SessionStatusSchema,
+  exitCode: z.number().nullable(),
+  createdAt: z.number(),
+  /** Optional live usage snapshot for this session (context %, model, tokens
+   * window, time, lines...) — a deliberately generic bag so the protocol
+   * stays adapter-agnostic. Each adapter fills whichever keys it can produce
+   * (see `AgentAdapter.parseUsage`); the UI renders only the keys the user
+   * selected in `AppSettings.contextIndicator.fields`. `undefined` until the
+   * agent first reports usage (or when capture is disabled). */
+  usage: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+});
+export type SessionInfo = z.infer<typeof SessionInfoSchema>;
+
+/** Mirrors `SettingsFieldOption` in `@moide/adapters` — duplicated here (not
+ * imported) since this is the zod validation boundary the wire format
+ * actually crosses; the adapters package stays protocol-agnostic. */
+export const SettingsFieldOptionSchema = z.object({
+  value: z.string(),
+  dangerous: z.boolean().optional(),
+});
+export type SettingsFieldOption = z.infer<typeof SettingsFieldOptionSchema>;
+
+/** Mirrors `SettingsField` in `@moide/adapters`. Carries no display text —
+ * see that type's doc comment for why: the UI derives every label/hint from
+ * an i18n key convention instead, so a brand-new adapter's Settings section
+ * renders (if untranslated) without any protocol/UI change. */
+export const SettingsFieldSchema = z.object({
+  key: z.string(),
+  type: z.enum(['select', 'text']),
+  default: z.string(),
+  options: z.array(SettingsFieldOptionSchema).optional(),
+});
+export type SettingsField = z.infer<typeof SettingsFieldSchema>;
+
+export const AdapterInfoSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  available: z.boolean(),
+  version: z.string().nullable(),
+  binaryPath: z.string().nullable(),
+  /** Hint shown in the UI when the adapter isn't available. */
+  hint: z.string().nullable(),
+  /** This adapter's declared Settings fields — empty for an adapter with
+   * nothing to configure (e.g. `shell`). See `SettingsFieldSchema`. */
+  settingsFields: z.array(SettingsFieldSchema),
+  /** Link to this adapter's own CLI reference, shown as a "Docs" link atop
+   * its Settings section — `null` when the adapter declares none. */
+  docsUrl: z.string().nullable(),
+});
+export type AdapterInfo = z.infer<typeof AdapterInfoSchema>;
+
+/**
+ * A git worktree — purely a git identity (repo/worktree/branch/base/parent
+ * + status). Deliberately carries no session reference: a workspace can
+ * have zero, one, or many live sessions at once (multiple terminals/agent
+ * sessions in the same worktree directory), so "which sessions belong to
+ * this workspace" is derived client-side by matching `SessionInfo.cwd`
+ * against `worktreePath`, never stored here. `ahead`/`behind`/`dirty` are
+ * `null` until the first status computation succeeds — they're best-effort
+ * git reads, not guaranteed at creation time. `rebasing` is always known
+ * (cheap fs check) and true while a `workspace.sync` rebase is paused on a
+ * conflict, waiting for manual resolution in a shell session.
+ */
+export const WorkspaceInfoSchema = z.object({
+  id: z.string(),
+  repoPath: z.string(),
+  worktreePath: z.string(),
+  branch: z.string(),
+  baseBranch: z.string(),
+  /** The workspace this one was branched off via the sidebar's "New
+   * workspace from this branch" action — `null` for a top-level workspace
+   * created against the repo directly. Drives the parent/child tree in the
+   * sidebar; not resolved against `baseBranch` (a workspace can be rebased
+   * onto a different base than its creation parent over time). */
+  parentWorkspaceId: z.string().nullable(),
+  /** The agent adapter this workspace was created for — recorded so the
+   * daemon can (re)launch that same agent after its setup scripts finish
+   * (initial create and the "Re-run setup" action). Empty string only for
+   * workspaces persisted before this field existed; callers fall back to a
+   * default agent then. */
+  adapterId: z.string().default(''),
+  ahead: z.number().nullable(),
+  behind: z.number().nullable(),
+  dirty: z.boolean().nullable(),
+  rebasing: z.boolean(),
+  /** Paths still marked unmerged while `rebasing` is true; empty otherwise. */
+  conflicts: z.array(z.string()),
+  createdAt: z.number(),
+});
+export type WorkspaceInfo = z.infer<typeof WorkspaceInfoSchema>;
+
+/** A repo pinned in the sidebar's "Projects" grouping — persists
+ * independently of whether it currently has any workspaces, so a repo you
+ * use often stays one click away from "new workspace here" instead of
+ * disappearing the moment its last workspace is removed. */
+export const ProjectInfoSchema = z.object({
+  id: z.string(),
+  repoPath: z.string(),
+  /** Auto-derived from the repo folder's basename — no rename UI (yet). */
+  name: z.string(),
+  /** Per-project worktree setup script paths (files or directories) the user
+   * typed for this repo — trusted by provenance, run in addition to the
+   * global `worktreeSetup` list and any committed `.moide/setup*` scripts.
+   * `.default([])` keeps projects.json entries written before this existed
+   * parseable. */
+  setupScripts: z.array(z.string()).default([]),
+  createdAt: z.number(),
+});
+export type ProjectInfo = z.infer<typeof ProjectInfoSchema>;
+
+/** One adapter's launch customization — `options` holds values for that
+ * adapter's own declared `settingsFields` (keyed by field `key`), and
+ * `extraArgs` is the universal raw-CLI-flags escape hatch every adapter
+ * gets regardless of what it declares. See `AgentAdapter.launch` in
+ * `@moide/adapters`. */
+export const AdapterLaunchOptionsSchema = z.object({
+  options: z.record(z.string(), z.string()),
+  /** Naive whitespace-split from a single Settings text field, so a quoted
+   * value with embedded spaces (e.g. `--allowedTools "Bash(git log *)"`)
+   * isn't supported. */
+  extraArgs: z.array(z.string()),
+});
+export type AdapterLaunchOptions = z.infer<typeof AdapterLaunchOptionsSchema>;
+
+export const GitSettingsSchema = z.object({
+  /** Base branch used when `workspace.create` omits `baseBranch` — `null`
+   * (the default) keeps today's behavior of resolving it from the repo's
+   * currently checked-out branch. Set once here instead of retyped into
+   * every "New workspace" form. */
+  defaultBaseBranch: z.string().nullable(),
+  /** Also deletes the local branch (safe `git branch -d` — best-effort; an
+   * unmerged branch is left alone rather than force-deleted) when a
+   * workspace is removed. `false` (the default) keeps today's behavior:
+   * only the worktree goes, the branch survives. */
+  deleteBranchOnRemove: z.boolean(),
+  /** Remote name used to resolve the sync/rebase target when the base
+   * branch has no configured upstream — `null` keeps today's implicit
+   * `origin` fallback (see `resolveSyncTarget` in `agent-host/src/lib/git.ts`). */
+  defaultRemote: z.string().nullable(),
+  /** Base directory new worktrees are created under, outside the repo —
+   * `null` keeps today's `<repoPath>/.worktrees/`. A child workspace ("New
+   * workspace from this branch") always nests under its parent's own
+   * directory regardless of this setting. */
+  worktreesDir: z.string().nullable(),
+  /** Minutes between automatic fetch+rebase sweeps of every workspace —
+   * `null` (the default) disables it, keeping today's manual-only "Sync"
+   * button behavior. A workspace that's dirty or already mid-rebase is
+   * skipped by a sweep, never auto-touched. */
+  autoSyncIntervalMinutes: z.number().nullable(),
+});
+export type GitSettings = z.infer<typeof GitSettingsSchema>;
+
+export const OnboardingSettingsSchema = z.object({
+  // tour id -> highest tour definition version the user completed or skipped
+  completedTours: z.record(z.string(), z.number()),
+});
+export type OnboardingSettings = z.infer<typeof OnboardingSettingsSchema>;
+
+/** All selectable pieces of the per-session usage badge, in render order.
+ * Adapter-generic keys — an adapter fills the matching `SessionInfo.usage`
+ * values it can produce; the badge shows only the keys the user enabled. */
+export const CONTEXT_INDICATOR_FIELD_KEYS = [
+  'model',
+  'version',
+  'ctxBar',
+  'ctxPercent',
+  'ctxFree',
+  'ctxWindow',
+  'time',
+  'apiTime',
+  'lines',
+] as const;
+export type ContextIndicatorField = (typeof CONTEXT_INDICATOR_FIELD_KEYS)[number];
+
+/** Sensible default subset shown the first time a user enables the badge. */
+export const DEFAULT_CONTEXT_INDICATOR_FIELDS: ContextIndicatorField[] = [
+  'model',
+  'ctxBar',
+  'ctxPercent',
+  'ctxWindow',
+];
+
+export const ContextIndicatorSettingsSchema = z.object({
+  /** Master switch — default off, the user opts in (see spec CUI-2). */
+  enabled: z.boolean(),
+  /** Which `CONTEXT_INDICATOR_FIELD_KEYS` to render, in list order. Kept as a
+   * loose `string[]` (not an enum) so a field added in a newer build doesn't
+   * make an older `settings.json` fail to parse. */
+  fields: z.array(z.string()),
+});
+export type ContextIndicatorSettings = z.infer<typeof ContextIndicatorSettingsSchema>;
+
+/** User-configurable app settings, persisted daemon-side in `settings.json`
+ * (see `agent-host/src/managers/settings-manager.ts`) — shared across every window,
+ * unlike UI-only preferences (theme, locale) which live in each window's own
+ * `localStorage` and never touch the daemon. */
+export const AppSettingsSchema = z.object({
+  git: GitSettingsSchema,
+  onboarding: OnboardingSettingsSchema,
+  /** Per-adapter launch customization, keyed by `AgentAdapter.id` — a
+   * missing entry means "use that adapter's own defaults" (every declared
+   * field's own `default`, no extra args). Deliberately adapter-agnostic:
+   * a brand-new adapter needs no change here, just its own entry appearing
+   * once the user configures it. */
+  adapterLaunchOptions: z.record(z.string(), AdapterLaunchOptionsSchema),
+  /** Global worktree setup script paths (files or directories) run right
+   * after every `worktree add`, before the agent launches — arbitrary paths
+   * the user typed (e.g. `~/scripts/boot.sh`), so trusted by provenance. A
+   * directory expands to its sorted `*.sh` children. Runs before per-project
+   * (`ProjectInfo.setupScripts`) and committed (`.moide/setup*`) scripts.
+   * `.default([])` keeps older `settings.json` parseable. */
+  worktreeSetup: z.array(z.string()).default([]),
+  /** Per-repo trust decisions for *committed* setup scripts (`.moide/setup.d/*.sh`
+   * + `.moide/setup.sh`), keyed by the repo's canonical (realpath) path.
+   * Committed scripts arrive via `git pull`, so they only run once the user
+   * has explicitly trusted that repo (VS Code workspace-trust model). Typed
+   * paths are never gated. `.default({})` keeps older files parseable. */
+  setupTrust: z.record(z.string(), z.boolean()).default({}),
+  /** Native per-session usage badge in the pane header (context %, model,
+   * tokens window, time, lines). Opt-in and field-configurable. Adapter-generic
+   * — the daemon only relays a `SessionInfo.usage` bag; how it's produced is the
+   * adapter's business. `.default(...)` keeps older `settings.json` parseable. */
+  contextIndicator: ContextIndicatorSettingsSchema.default({
+    enabled: false,
+    fields: DEFAULT_CONTEXT_INDICATOR_FIELDS,
+  }),
+});
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+/** Content of the daemon.json file written by agent-host in configDir. */
+export const DaemonInfoSchema = z.object({
+  port: z.number(),
+  token: z.string(),
+  pid: z.number(),
+  protocolVersion: z.number(),
+  startedAt: z.number(),
+});
+export type DaemonInfo = z.infer<typeof DaemonInfoSchema>;
