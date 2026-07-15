@@ -72,6 +72,11 @@ export interface AgentAdapter {
      * injected `statusLine`). Set from `AppSettings.contextIndicator.enabled`.
      * An adapter with no usage mechanism just ignores it. */
     captureUsage?: boolean;
+    /** The rendered role instruction a team member launches with. Adapters
+     * map it to their own mechanism (Claude Code appends it to the system
+     * prompt via `--append-system-prompt`); an adapter with no such
+     * mechanism just ignores it. */
+    roleInstruction?: string;
   }): Promise<LaunchSpec>;
   /** Turns an adapter-native usage snapshot (whatever it wrote to its status
    * file) into the generic `SessionInfo.usage` bag the UI renders. Optional:

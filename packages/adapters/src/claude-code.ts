@@ -135,6 +135,7 @@ export const claudeCodeAdapter: AgentAdapter = {
     launchOptions?: Record<string, string>;
     extraArgs?: string[];
     captureUsage?: boolean;
+    roleInstruction?: string;
   }) {
     const binaryPath = await resolveClaudeBinary();
     if (!binaryPath) {
@@ -156,6 +157,12 @@ export const claudeCodeAdapter: AgentAdapter = {
     const effort = opts.launchOptions?.effort;
     if (effort && effort !== 'default') {
       args.push('--effort', effort);
+    }
+    // `--append-system-prompt` (see `DOCS_URL`) adds to — never replaces —
+    // Claude Code's own system prompt, so a role instruction can't strip
+    // built-in behavior. Skipped when empty: no flag beats an empty prompt.
+    if (opts.roleInstruction) {
+      args.push('--append-system-prompt', opts.roleInstruction);
     }
     // Context-usage capture: for *this run only* (via `--settings`, which the
     // user's global config isn't touched by) point the statusLine at a command
