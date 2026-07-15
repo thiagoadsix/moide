@@ -37,6 +37,12 @@ interface ManagedSession {
    * the next resize. Updated on every attach/resize. */
   cols: number;
   rows: number;
+  /** Immutable backend-native id (tmux `#{session_id}`) captured at spawn —
+   * the canonical target for detached driver operations (`sendKeys`). Kept
+   * here rather than read off `session`: `reattach()` can't recapture it
+   * (see `BackendSession.nativeId`), so after a restart it comes back from
+   * the persisted entry instead. `undefined` on `pty`. */
+  nativeId?: string;
 }
 
 /** What actually survives a daemon restart — mirrors
@@ -61,6 +67,12 @@ interface PersistedSession {
    * to 80x24 in `reconcile()`. */
   cols?: number;
   rows?: number;
+  /** Immutable tmux `#{session_id}` captured at spawn. Persisted because the
+   * reattach path can't recapture it — without this, `sendKeys` targeting
+   * (`backendNativeId()`) would be lost after a daemon restart. Optional:
+   * entries written before teams lack it, and `readJsonFile` is a plain
+   * `JSON.parse` cast, so old files keep parsing unchanged. */
+  nativeId?: string;
 }
 
 export class SessionError extends Error {
@@ -110,6 +122,18 @@ export class SessionManager {
     name?: string;
     cols: number;
     rows: number;
+    /** Rendered role instruction for a team member — threaded to
+     * `adapter.launch`, which maps it to its own mechanism (claude-code:
+     * `--append-system-prompt`) or ignores it. Omitted for normal sessions,
+     * which keeps their launch args byte-identical. */
+    roleInstruction?: string;
+    /** Human-meaningful backend session name (`<team>--<member>`) — threaded
+     * to `driver.spawn` as `sessionName`; the driver still applies its own
+     * namespace prefix. Omitted → the driver picks a random name, unchanged. */
+    backendSessionName?: string;
+    /** Backend-native metadata tags (`@team`/`@role`/`@member` as tmux user
+     * options); drivers with no native store ignore them. */
+    tags?: Record<string, string>;
   }): Promise<SessionInfo> {
     const adapter = this.adapters.get(opts.adapterId);
     if (!adapter) {
@@ -125,7 +149,14 @@ export class SessionManager {
     // watcher map it straight back to this session.
     const id = randomUUID();
     const captureUsage = this.getContextCaptureEnabled();
-    const spec = await adapter.launch({ cwd, name, launchOptions, extraArgs, captureUsage });
+    const spec = await adapter.launch({
+      cwd,
+      name,
+      launchOptions,
+      extraArgs,
+      captureUsage,
+      roleInstruction: opts.roleInstruction,
+    });
 
     // Injected for every session regardless of adapter (generic); an adapter
     // with no usage mechanism simply never writes the file.
@@ -149,6 +180,8 @@ export class SessionManager {
       sessionEnv,
       cols: opts.cols,
       rows: opts.rows,
+      sessionName: opts.backendSessionName,
+      tags: opts.tags,
     });
 
     const info: SessionInfo = {
@@ -169,6 +202,16 @@ export class SessionManager {
     // `session.created` without it, so the UI's attach affordance wouldn't
     // appear until the next `session.list` (reconnect). See `register`.
     return this.mustGet(id).info;
+  }
+
+  /** Immutable backend-native id (tmux `#{session_id}`) for detached driver
+   * operations addressed at the live server (`driver.sendKeys`) — the
+   * canonical target: names can be renamed/ambiguous, ids never are.
+   * `undefined` for `pty` sessions, sessions persisted before the id was
+   * tracked, or an unknown/removed `sessionId` (deliberately tolerant — the
+   * caller's send is best-effort either way). */
+  backendNativeId(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.nativeId;
   }
 
   /** Feeds an adapter-native usage snapshot (raw parsed JSON from the session's
@@ -301,7 +344,7 @@ export class SessionManager {
         createdAt: entry.createdAt,
       };
       const scrollback = (await this.driver.captureScrollback?.(entry.backendSessionId)) ?? '';
-      this.register(entry.id, info, session, scrollback, cols, rows);
+      this.register(entry.id, info, session, scrollback, cols, rows, entry.nativeId);
       reattached++;
     }
     const dropped = persisted.length - reattached - exited;
@@ -387,6 +430,10 @@ export class SessionManager {
     initialBuffer = '',
     cols = 80,
     rows = 24,
+    /** Persisted `nativeId` for a reattached session — `reattach()` returns
+     * it as `undefined` (only a fresh spawn captures it), so `reconcile()`
+     * threads the value it persisted at spawn time back in here. */
+    persistedNativeId?: string,
   ): void {
     // Fill `attachCommand` for any backend that supports external attach (tmux
     // exposes `externalAttachCommand`; pty doesn't, so it stays undefined) —
@@ -404,6 +451,7 @@ export class SessionManager {
       exitWaiters: new Set(),
       cols,
       rows,
+      nativeId: session.nativeId ?? persistedNativeId,
     };
     this.sessions.set(id, managed);
 
@@ -663,6 +711,9 @@ export class SessionManager {
         createdAt: info.createdAt,
         cols: managed.cols,
         rows: managed.rows,
+        // `undefined` is dropped by JSON.stringify, so non-team entries keep
+        // their exact pre-teams shape on disk.
+        nativeId: managed.nativeId,
       });
     }
     writeJsonFile(sessionsFilePath(), entries);
