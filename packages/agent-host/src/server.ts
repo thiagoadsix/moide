@@ -10,6 +10,7 @@ import {
 import { ProjectError, ProjectManager } from './managers/project-manager.js';
 import { SessionError, SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
+import { TeamError, TeamManager } from './managers/team-manager.js';
 import { WorkspaceError, WorkspaceManager } from './managers/workspace-manager.js';
 
 export interface ServerContext {
@@ -20,6 +21,7 @@ export interface ServerContext {
   workspaceManager: WorkspaceManager;
   projectManager: ProjectManager;
   settingsManager: SettingsManager;
+  teamManager: TeamManager;
 }
 
 interface StartedServer {
@@ -64,8 +66,16 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
       }
 
       clients.add(ws);
-      const { daemonVersion, backendId, adapters, manager, workspaceManager, projectManager, settingsManager } =
-        ctx();
+      const {
+        daemonVersion,
+        backendId,
+        adapters,
+        manager,
+        workspaceManager,
+        projectManager,
+        settingsManager,
+        teamManager,
+      } = ctx();
 
       const send = (msg: ServerMessage) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
@@ -92,11 +102,25 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
           return;
         }
         try {
-          await handle(parsed.data, manager, workspaceManager, projectManager, settingsManager, send);
+          await handle(
+            parsed.data,
+            manager,
+            workspaceManager,
+            projectManager,
+            settingsManager,
+            teamManager,
+            backendId,
+            send,
+          );
         } catch (err) {
           const requestId = 'requestId' in parsed.data ? parsed.data.requestId : undefined;
-          if (err instanceof SessionError || err instanceof WorkspaceError || err instanceof ProjectError) {
-            const params = err instanceof WorkspaceError ? err.params : undefined;
+          if (
+            err instanceof SessionError ||
+            err instanceof WorkspaceError ||
+            err instanceof ProjectError ||
+            err instanceof TeamError
+          ) {
+            const params = err instanceof WorkspaceError || err instanceof TeamError ? err.params : undefined;
             send({ type: 'error', requestId, code: err.code, message: err.message, params });
           } else {
             send({
@@ -123,6 +147,8 @@ async function handle(
   workspaceManager: WorkspaceManager,
   projectManager: ProjectManager,
   settingsManager: SettingsManager,
+  teamManager: TeamManager,
+  backendId: 'pty' | 'tmux',
   send: Subscriber,
 ): Promise<void> {
   switch (msg.type) {
@@ -242,6 +268,34 @@ async function handle(
       break;
     case 'project.setSetup':
       projectManager.setSetup(msg.projectId, msg.scripts);
+      break;
+    case 'team.create': {
+      // Teams are tmux-only (spec TEAM-09): members must survive the daemon
+      // and be addressable detached (`sendKeys` front delivery) — pty offers
+      // neither. Gated per-request rather than at boot so `team.list` below
+      // still answers under pty (teams from a previous tmux run must list).
+      if (backendId !== 'tmux') {
+        throw new TeamError(
+          'teams_require_tmux',
+          'Times exigem o backend tmux — o daemon está rodando com o backend pty.',
+        );
+      }
+      // The wire message carries no geometry (members spawn with no pane to
+      // measure); 80x24 is the same fallback `reconcile()` uses, and the
+      // first `session.attach` resizes to the client's real pane anyway.
+      const team = await teamManager.create({
+        name: msg.name,
+        repoPath: msg.repoPath,
+        baseBranch: msg.baseBranch,
+        members: msg.members,
+        cols: 80,
+        rows: 24,
+      });
+      send({ type: 'team.created', requestId: msg.requestId, team });
+      break;
+    }
+    case 'team.list':
+      send({ type: 'team.list.result', requestId: msg.requestId, teams: teamManager.list() });
       break;
     case 'settings.update':
       settingsManager.update(msg.settings);

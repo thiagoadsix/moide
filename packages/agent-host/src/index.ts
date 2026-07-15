@@ -11,6 +11,7 @@ import { SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
 import { startExitWatcher } from './watchers/exit-watcher.js';
 import { startUsageWatcher } from './watchers/usage-watcher.js';
+import { TeamManager } from './managers/team-manager.js';
 import { WorkspaceManager } from './managers/workspace-manager.js';
 
 const DAEMON_VERSION = '0.1.0';
@@ -92,11 +93,18 @@ async function main(): Promise<void> {
     (repoPath) => workspaceManager.list().some((w) => w.repoPath === repoPath),
     (msg) => broadcast(msg),
   );
+  // Gets the SAME `driver` instance the SessionManager holds — TeamManager
+  // uses it only for detached `sendKeys` (front-text delivery); every other
+  // session operation stays behind the SessionManager.
+  const teamManager = new TeamManager(manager, workspaceManager, (msg) => broadcast(msg), driver);
 
-  // Reattach tmux-surviving sessions, then reconcile persisted workspaces
-  // against real git state — both before the server starts accepting
-  // connections, so the first `hello` already reflects both.
+  // Reattach tmux-surviving sessions, then regroup persisted teams against
+  // the sessions that actually came back (order matters — team liveness
+  // reads the reconciled session map), then reconcile persisted workspaces
+  // against real git state — all before the server starts accepting
+  // connections, so the first `hello` already reflects them.
   await manager.reconcile();
+  teamManager.reconcile();
   await workspaceManager.init();
 
   // Bridges each session's usage status-file → the session's `usage` bag.
@@ -121,6 +129,7 @@ async function main(): Promise<void> {
     workspaceManager,
     projectManager,
     settingsManager,
+    teamManager,
   }));
   broadcast = server.broadcast;
 
