@@ -2,7 +2,7 @@
 
 **Parent**: `.specs/features/tmux-orchestration/proposal.md` (source of truth — update its Roadmap table when this etapa changes status)
 **Prototype**: `prototypes/mockups/tmux-agent-teams/0-journey.html` (wizard → provisioning → roster = the spine this etapa ships)
-**Status**: Draft — awaiting approval
+**Status**: Approved — tasks drafted (`tasks.md`, awaiting approval)
 
 ## Problem Statement
 
@@ -46,9 +46,13 @@ claude-code instances start together in one workspace without me wiring anything
    by real `git branch` list), and a members list (add/remove/rename; roles lead/worker/reviewer;
    exactly one lead). (TEAM-05)
 2. WHEN the user confirms THEN the daemon SHALL: create the workspace (worktree `wt/<team>` +
-   branch `team/<team>` off the base, via existing workspace-manager/git.ts), create ONE tmux
-   session on the private server, and spawn each member as a normal moIDE session with
-   `cwd = <workspace worktree>` and `@role` set as a tmux user option. (TEAM-02)
+   branch `team/<team>` off the base, via existing workspace-manager/git.ts) and spawn each member
+   as a normal moIDE session — its OWN tmux session named `<team>--<member>` on the private
+   server — with `cwd = <workspace worktree>` and `@team`/`@role`/`@member` user options set.
+   The team is a daemon-level grouping (team record), never a tmux construct. Spawn SHALL capture
+   the immutable `#{session_id}` (`new-session -PF '#{session_id}'`) and use it as the canonical
+   tmux target; the name exists for humans and `attachCommand` only (tmux wiki: IDs are
+   unambiguous, names are not). (TEAM-02)
 3. WHEN any member spawns THEN it SHALL flow through the existing SessionManager pipeline
    (scrollback ring, attach/replay, title/usage/exit watchers) — a member IS a session with team
    metadata, not a parallel machinery. (TEAM-01, TEAM-02)
@@ -60,8 +64,17 @@ claude-code instances start together in one workspace without me wiring anything
    `error` message — no silent partial state. (TEAM-02)
 
 **Independent Test**: create team "golden-reef" with lead + 2 workers → `tmux -L moide ls` shows
-one session; 3 moIDE sessions exist, all with cwd `wt/golden-reef`; `git worktree list` shows the
-new worktree on branch `team/golden-reef`.
+3 sessions (`golden-reef--orchestrator`, `golden-reef--worker-1`, `golden-reef--worker-2`), each
+tagged with `@team golden-reef`; all with cwd `wt/golden-reef`; `git worktree list` shows the new
+worktree on branch `team/golden-reef`.
+
+> **Why not one tmux session with a window per member**: our private tmux config sets
+> `prefix None` (so `Ctrl+B` reaches the agent), which makes windows non-navigable on external
+> attach — the main benefit of a shared session doesn't survive our own config. Per-member
+> sessions also reuse the existing driver unchanged (targets, `.exit` files, replay and
+> reconcile are all per-session today). Etapa-1 tmux delta is therefore tiny: `@team/@role/@member`
+> user options + a `sendKeys()` driver method (works detached) + the `<team>--<member>` naming
+> convention. Everything else is daemon/UI.
 
 ### P1: Role instructions (built-in) ⭐ MVP
 
@@ -79,6 +92,8 @@ holds without me pasting instructions into every terminal.
    first message after spawn via `send-keys -l` + separate `Enter` (paste-buffer if > 500 chars). (TEAM-04)
 4. Built-in templates SHALL encode the single-worktree protocol: workers stay in owned paths and
    never run git add/commit; lead serializes commits; reviewer reviews `team/<team>` vs base. (TEAM-03)
+5. Templates that invoke tmux (e.g. future `wait-for` signals) SHALL use plain `tmux` — inside a
+   pane, `$TMUX` resolves the private socket automatically; never hardcode `-L moide`. (TEAM-03)
 
 **Independent Test**: create a team, ask a worker "what are your standing instructions?" → answer
 reflects the worker template with this team's variables filled.
@@ -125,7 +140,7 @@ reads as one thing, not N loose sessions.
 | ID | Story | What | Status |
 |---|---|---|---|
 | TEAM-01 | Create a team | Protocol: `TeamInfo`/`TeamMemberInfo` zod entities + `team.*` client/server messages; member = session + team metadata | Planned |
-| TEAM-02 | Create a team | Daemon `TeamManager`: workspace anchor + one tmux session + members via SessionManager; partial-failure semantics | Planned |
+| TEAM-02 | Create a team | Daemon `TeamManager`: workspace anchor + per-member tmux sessions (`<team>--<member>`, `@team/@role`) via SessionManager; partial-failure semantics | Planned |
 | TEAM-03 | Role instructions | `AgentAdapter.launch({roleInstruction?})`; claude-code → `--append-system-prompt`; built-in templates + variable render | Planned |
 | TEAM-04 | Role instructions | Front text as first message (`send-keys -l` + Enter; paste-buffer for large) | Planned |
 | TEAM-05 | Create a team | Wizard UI: name, real-branch picker, members list (fan-out only), read-only plan preview | Planned |

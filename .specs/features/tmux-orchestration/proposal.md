@@ -11,7 +11,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 
 | Etapa | Folder | Scope (one line) | Depends on | Status |
 |---|---|---|---|---|
-| 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | 📋 Spec draft |
+| 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | 📋 Spec approved · tasks draft ([tasks](01-team-core/tasks.md)) |
 | 2 · Observability | `02-observability/` | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | — |
 | 3 · Control | `03-control/` | send to one · broadcast · interrupt · respawn from the UI | 1 | — |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
@@ -33,8 +33,11 @@ That is precisely the gap "Claude team agents" fills — except we build it **fu
 side**: local, provider-mixed (Claude Code + Codex + Gemini + shell), typed, with a real GUI
 cockpit and total observability. No hosted black box.
 
-A **Team = one tmux session**; each **member = one pane/window** running an `AgentAdapter` launch.
-moIDE is the orchestrator that spawns, routes, and continuously observes.
+A **Team** is a daemon-level grouping; each **member = its own tmux session**
+(`<team>--<member>`, tagged `@team`/`@role`) running an `AgentAdapter` launch. moIDE is the
+orchestrator that spawns, routes, and continuously observes. (One shared session with a window per
+member was rejected in etapa 1: our private config sets `prefix None`, making windows
+non-navigable on external attach; per-member sessions reuse the driver unchanged.)
 
 ## What tmux actually gives us (capability map)
 
@@ -60,9 +63,14 @@ Three tiers, poll-free where possible. "What is being done" + "what was done", p
 1. **Live transcript** — `pipe-pane` per member → append log the daemon tails. Mirror the existing
    watcher pattern (`usage-watcher` / `title-watcher` / `exit-watcher`). Feeds a per-agent activity
    timeline in the UI. This is *what is being done*, streamed.
-2. **State** — hooks + `display-message`: status badge (working / idle / waiting-for-input /
-   exited N), current command, context-% (existing `usage-watcher`), title = current task
-   (existing `title-watcher`, needs `set-titles on` — already in our tmux config).
+2. **State** — status badge (working / idle / waiting-for-input / exited N), current command,
+   context-% (existing `usage-watcher`), title = current task (existing `title-watcher`,
+   needs `set-titles on` — already in our tmux config).
+   ⚠️ Correction from the tmux wiki (Alerts): the alert flag is only set when the window is NOT
+   the current window — our members are single-window detached sessions, so their window is
+   always current and `alert-activity`/`alert-silence` may never fire. Derive working/silence
+   from **pipe-pane transcript file growth** instead (tier 1 already creates it): file growing =
+   working, no growth for N s = idle. Fewer moving parts, no tmux alert machinery.
 3. **Snapshot** — `capture-pane` for a live thumbnail of every agent in a grid, no attach needed.
 
 **"What was done"** = persisted transcript (pipe-pane log + scrollback) **+ the workspace branch
@@ -165,13 +173,26 @@ installed/detected (today: Claude Code + shell, from `builtinAdapters` + `detect
 "Codex/Gemini" options ship before those adapters exist — when a new adapter lands in the registry
 and detects, it appears in every picker automatically.
 
+## Scripting rules (from tmux wiki Advanced Use — bake into every etapa)
+
+- **Target by immutable ID, never by name**: `$n` sessions, `@n` windows, `%n` panes — capture at
+  create time (`-PF '#{session_id}'`). Names are for humans/attachCommand only.
+- **Inside a pane, plain `tmux` self-resolves the private socket** via `$TMUX`; `$TMUX_PANE` gives
+  the pane ID. Role templates and in-pane scripts never hardcode `-L moide`.
+- `pipe-pane -I` exists as an alternative input-injection path (writes to the pane as if typed).
+- Validate the generated private tmux.conf with `source-file -n` (parse-only) in tests/doctor.
+
 ## Control mode (`-CC`): reconsider — but only here
 
 We rejected `-CC` for *single-pane embedding* (correct — it fights xterm.js). For a **multi-agent
 feed** it is the natural fit: one control client multiplexes `%output` for ALL panes + lifecycle
 `%`-notifications over a single connection, instead of N `pipe-pane` files + N hooks. Worth a spike.
 Keep `pipe-pane` + hooks as the simple fallback. (Notifications never appear inside a `%begin/%end`
-output block — safe to parse.)
+output block — safe to parse.) Two features make the spike stronger (wiki Control Mode):
+**flow control** (`refresh-client -f pause-after=N`, `%extended-output` with lag, `%pause`/
+`%continue`, `refresh-client -A` to resume/disable per pane) solves slow-consumer backpressure;
+**format subscriptions** (`refresh-client -B name:%*:format` → `%subscription-changed`, at most
+1/s) replace state polling entirely.
 
 ## Prior art — steal the gotchas, don't reinvent
 
