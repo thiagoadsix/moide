@@ -18,9 +18,10 @@ const execFileP = promisify(execFile);
  * the rest of the daemon keeps seeing plain terminal bytes, same as the
  * `pty` driver:
  *
- *  - create  : `tmux new-session -d -s <name> -c <cwd> -x <cols> -y <rows>
- *               -e KEY=VAL ... <command> <args...>` (detached — no client
- *               attached yet), then attach a fresh pty client to it.
+ *  - create  : `tmux new-session -d -PF '#{session_id}' -s <name> -c <cwd>
+ *               -x <cols> -y <rows> -e KEY=VAL ... <command> <args...>`
+ *               (detached — no client attached yet; `-PF` prints the
+ *               immutable session id), then attach a fresh pty client to it.
  *  - attach  : `tmux attach-session -t <name>` inside a `node-pty` handle —
  *               reused both for the initial spawn and for `reattach()`.
  *  - kill    : `tmux kill-session -t <name>` — actually ends the session,
@@ -102,9 +103,10 @@ function attachClient(name: string, cols: number, rows: number): pty.IPty {
   });
 }
 
-function toBackendSession(name: string, client: pty.IPty): BackendSession {
+function toBackendSession(name: string, client: pty.IPty, nativeId?: string): BackendSession {
   return {
     backendSessionId: name,
+    nativeId,
     write: (data) => client.write(data),
     resize: (c, r) => {
       try {
@@ -138,18 +140,27 @@ export const tmuxDriver: SessionBackendDriver = {
   id: 'tmux',
   caps: { survivesDaemonRestart: true, externalAttach: true },
 
-  spawn({ command, args, cwd, sessionEnv, cols, rows }: SpawnOptions) {
-    const name = sessionName(randomUUID());
+  spawn({ command, args, cwd, sessionEnv, cols, rows, sessionName: requestedName, tags }: SpawnOptions) {
+    // Caller-supplied name (team members) or a random one — either way it
+    // goes through the same prefix: that's the daemon's namespace, and
+    // reconcile/orphan sweeps key off it.
+    const name = sessionName(requestedName ?? randomUUID());
     // Only the per-session allow-list goes through `-e` — the base env is the
     // private server's global env, frozen from the daemon at first spawn
     // (research §3.8). `env` (the full base) is deliberately ignored here.
     const envFlags = Object.entries(cleanEnv(sessionEnv)).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-    execFileSync(
+    // `-PF '#{session_id}'` prints the immutable session id ("$5") — the
+    // canonical target for detached server operations; the name remains the
+    // human/attachCommand handle (see `BackendSession.nativeId`).
+    const nativeId = execFileSync(
       'tmux',
       [
         ...serverFlags(),
         'new-session',
         '-d',
+        '-P',
+        '-F',
+        '#{session_id}',
         '-s',
         name,
         '-c',
@@ -162,10 +173,18 @@ export const tmuxDriver: SessionBackendDriver = {
         command,
         ...args,
       ],
-      { timeout: 10_000, env: CLIENT_ENV },
-    );
+      { timeout: 10_000, env: CLIENT_ENV, encoding: 'utf8' },
+    ).trim();
+    // Metadata rides on the session itself as `@`-prefixed user options,
+    // targeted at the immutable id so a later rename can't misdirect them.
+    for (const [key, value] of Object.entries(tags ?? {})) {
+      execFileSync('tmux', [...serverFlags(), 'set-option', '-t', nativeId, `@${key}`, value], {
+        timeout: 10_000,
+        env: CLIENT_ENV,
+      });
+    }
     const client = attachClient(name, cols, rows);
-    return toBackendSession(name, client);
+    return toBackendSession(name, client, nativeId);
   },
 
   reattach(backendSessionId, cols, rows) {
@@ -218,6 +237,31 @@ export const tmuxDriver: SessionBackendDriver = {
     // No `-f` — the private server already exists by the time this is shown,
     // so its config is loaded; `-L` alone selects the right socket.
     return `tmux -L ${TMUX_SOCKET_NAME} attach -t ${backendSessionId}`;
+  },
+
+  async sendKeys(target, text) {
+    if (text.length > 500) {
+      // Long text goes through a named buffer instead of `send-keys` argv:
+      // argv is world-readable via `ps`, so the content is fed to
+      // `load-buffer -` over **stdin**, then pasted server-side. `-d` frees
+      // the buffer after pasting, `-p` uses bracketed paste (agent TUIs
+      // treat it as one paste, not N keystrokes), `-r` keeps line endings
+      // as-is instead of translating LF to CR.
+      const buf = `sendkeys-${randomUUID()}`;
+      execFileSync('tmux', [...serverFlags(), 'load-buffer', '-b', buf, '-'], {
+        input: text,
+        timeout: 10_000,
+        env: CLIENT_ENV,
+      });
+      await run(['paste-buffer', '-d', '-p', '-r', '-b', buf, '-t', target]);
+    } else {
+      // `-l` sends the text literally — without it tmux key-name-interprets
+      // substrings like "Enter" or "C-c" embedded in the text.
+      await run(['send-keys', '-t', target, '-l', text]);
+    }
+    // Enter as a SEPARATE call: appended to the `-l` invocation above it
+    // would arrive as the literal string "Enter", not the key.
+    await run(['send-keys', '-t', target, 'Enter']);
   },
 };
 

@@ -27,6 +27,17 @@ export interface SpawnOptions {
   sessionEnv: Record<string, string>;
   cols: number;
   rows: number;
+  /** Human-meaningful backend session name (e.g. `<team>--<member>` for team
+   * members). The driver still applies its own namespace prefix on top — the
+   * prefix is how reconcile/orphan sweeps recognize the daemon's own sessions,
+   * so callers never supply it. Omitted → the driver picks a random name
+   * (the pre-teams behavior, unchanged). */
+  sessionName?: string;
+  /** Backend-native metadata tags. The `tmux` driver stores each entry as a
+   * `@<key>` session user option on the created session (inspectable from
+   * the server even with no client attached); the `pty` driver has no
+   * native store and ignores them. */
+  tags?: Record<string, string>;
 }
 
 export interface BackendSession {
@@ -35,6 +46,14 @@ export interface BackendSession {
    * `caps.survivesDaemonRestart` is false (a `pty` session has nothing to
    * reattach to; it dies with the daemon by construction). */
   backendSessionId?: string;
+  /** Immutable backend-native id captured at spawn — tmux `#{session_id}`,
+   * e.g. `"$5"` — the canonical target for driver operations addressed at
+   * the live server (names can be renamed/ambiguous; ids never are).
+   * Distinct from `backendSessionId`, which stays the NAME and keeps keying
+   * `.exit` files, `reattach()` and `attachCommand`. `undefined` on `pty`
+   * (no backend-native handle exists) and on sessions restored via
+   * `reattach()` (the persisted value is the daemon's to restore). */
+  nativeId?: string;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
@@ -79,4 +98,10 @@ export interface SessionBackendDriver {
    * recovered from a leftover exit file. Only meaningful when
    * `caps.survivesDaemonRestart`; a no-op if the session is already gone. */
   killSession?(backendSessionId: string): void;
+  /** Delivers `text` literally to a session addressed by its backend-native
+   * id (tmux `#{session_id}`, i.e. `BackendSession.nativeId`), followed by
+   * Enter — working fully detached, no client attached. Used to inject a
+   * team member's front text as its first message (spec TEAM-04). `pty`
+   * omits it: with no backend server there is nothing to address detached. */
+  sendKeys?(target: string, text: string): Promise<void>;
 }
