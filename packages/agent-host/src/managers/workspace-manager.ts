@@ -91,6 +91,20 @@ export interface SyncResult {
   conflicts: string[];
 }
 
+/** What `createCore` hands back: the registered workspace plus the setup
+ * kickoff — no agent is launched (that's the caller's tail: `create()` for
+ * the bundled agent, team creation for member fan-out). */
+export interface WorkspaceCoreResult {
+  workspace: WorkspaceInfo;
+  /** The transient setup session streaming the scripts' output, or `null`
+   * when no setup ran. */
+  setupSession: SessionInfo | null;
+  /** Resolves when setup finishes: the setup session's exit code (`null` if
+   * it exited without a readable code), or `null` immediately when there was
+   * nothing to run. */
+  setupDone: Promise<number | null>;
+}
+
 /**
  * A git worktree. Owns the `git worktree`/rebase shell-outs (via
  * `./git.js`) and delegates session lifecycle to `SessionManager` — this is
@@ -227,6 +241,13 @@ export class WorkspaceManager {
     return this.list();
   }
 
+  /** Creates the workspace AND launches its bundled agent session — the
+   * `workspace.create` wire path. Thin composition over `createCore` (the
+   * agent-less worktree core) plus the agent-launch tail: with no setup
+   * scripts the agent launches directly and is the returned session; with
+   * setup, the returned session is the transient setup session and the agent
+   * launches asynchronously once setup exits 0 (see
+   * `launchAgentAfterSetup`). */
   async create(opts: {
     repoPath: string;
     branch: string;
@@ -241,10 +262,84 @@ export class WorkspaceManager {
     cols: number;
     rows: number;
   }): Promise<{ workspace: WorkspaceInfo; session: SessionInfo }> {
-    const adapter = this.adapters.get(opts.adapterId);
-    if (!adapter) {
+    // Only this wire path launches the bundled agent, so only it requires a
+    // real adapter — checked before any worktree is created. `createCore`
+    // treats `adapterId` as plain workspace data (teams bring their own
+    // member launches).
+    if (!this.adapters.has(opts.adapterId)) {
       throw new WorkspaceError('adapter_not_found', `Unknown adapter: ${opts.adapterId}`);
     }
+
+    const { workspace, setupSession, setupDone } = await this.createCore({
+      repoPath: opts.repoPath,
+      branch: opts.branch,
+      baseBranch: opts.baseBranch,
+      parentWorkspaceId: opts.parentWorkspaceId,
+      adapterId: opts.adapterId,
+      trustRepoSetup: opts.trustRepoSetup,
+      cols: opts.cols,
+      rows: opts.rows,
+    });
+
+    if (!setupSession) {
+      // No setup ran — launch the agent directly; its session is the reply's.
+      try {
+        const session = await this.sessionManager.create({
+          adapterId: opts.adapterId,
+          cwd: workspace.worktreePath,
+          name: opts.name,
+          cols: opts.cols,
+          rows: opts.rows,
+        });
+        return { workspace, session };
+      } catch (err) {
+        // A bad adapter/launch failure should never leave an orphaned
+        // worktree — nor a registered workspace pointing at one (the core
+        // registers/persists before returning).
+        const bin = await this.requireGitBinary();
+        await git.worktreeRemove(bin, workspace.repoPath, workspace.worktreePath).catch(() => {});
+        this.workspaces.delete(workspace.id);
+        this.persist();
+        throw err;
+      }
+    }
+
+    this.launchAgentAfterSetup(setupDone, {
+      adapterId: opts.adapterId,
+      cwd: workspace.worktreePath,
+      name: opts.name,
+      cols: opts.cols,
+      rows: opts.rows,
+    });
+    return { workspace, session: setupSession };
+  }
+
+  /**
+   * Agent-less workspace core: everything `create()` does up to and including
+   * worktree creation + setup kickoff, WITHOUT launching any agent — the seam
+   * team creation builds on (a team brings its own member launches, gated on
+   * `setupDone`). Rejects with the same typed `WorkspaceError` codes as
+   * `create()` for the shared validation path. The workspace is registered
+   * and persisted before returning; when setup scripts resolve for the repo,
+   * a transient setup session is spawned in the fresh worktree (identical
+   * semantics to `create()`'s) and `setupDone` resolves with its exit code —
+   * `null` when there was nothing to run (or no bash to run it).
+   */
+  async createCore(opts: {
+    repoPath: string;
+    branch: string;
+    baseBranch?: string;
+    parentWorkspaceId?: string;
+    /** Recorded on `WorkspaceInfo.adapterId` (persisted; "Re-run setup"
+     * relaunches it) — accepted as data, never looked up here. */
+    adapterId: string;
+    /** Grants trust for this repo's committed `.moide/setup*` scripts before
+     * resolving them (create dialog's "trust & run" checkbox). */
+    trustRepoSetup?: boolean;
+    /** Terminal size for the transient setup session, when one runs. */
+    cols: number;
+    rows: number;
+  }): Promise<WorkspaceCoreResult> {
     const branch = opts.branch.trim();
     if (!branch) {
       throw new WorkspaceError('invalid_branch', 'Branch name is required.');
@@ -340,30 +435,46 @@ export class WorkspaceManager {
 
     const id = randomUUID();
 
-    // Setup scripts run in the fresh worktree before the agent launches (see
-    // `resolveSetup`/`launchWithSetup`). Trust is persisted first (if the
-    // create dialog granted it) so committed `.moide/setup*` scripts are
-    // included in this very create, not just the next one.
+    // Setup scripts run in the fresh worktree before anything else launches
+    // in it (see `resolveSetup`). Trust is persisted first (if the create
+    // dialog granted it) so committed `.moide/setup*` scripts are included
+    // in this very create, not just the next one.
     if (opts.trustRepoSetup) this.trustRepo(repoPath);
-    let session: SessionInfo;
-    try {
-      session = await this.launchWithSetup({
-        id,
-        repoPath,
-        worktreePath,
-        branch,
-        baseBranch,
-        parentWorktree: parent?.info.worktreePath ?? '',
-        adapterId: opts.adapterId,
-        name: opts.name,
-        cols: opts.cols,
-        rows: opts.rows,
-      });
-    } catch (err) {
-      // A bad adapter/launch failure (or a setup-session spawn failure)
-      // should never leave an orphaned worktree.
-      await git.worktreeRemove(bin, repoPath, worktreePath).catch(() => {});
-      throw err;
+    const { scripts, untrustedCommitted } = this.resolveSetup(
+      repoPath,
+      this.isRepoTrusted(repoPath),
+    );
+    const bash = resolveBash();
+    if (scripts.length > 0 && !bash) {
+      console.warn('[workspace-manager] setup scripts configured but no bash found — skipping setup');
+    }
+    let setupSession: SessionInfo | null = null;
+    let setupDone: Promise<number | null> = Promise.resolve(null);
+    if (scripts.length > 0 && bash) {
+      try {
+        const spawned = this.spawnSetupSession({
+          scripts,
+          untrustedCount: untrustedCommitted.length,
+          worktree: {
+            id,
+            repoPath,
+            worktreePath,
+            branch,
+            baseBranch,
+            parentWorktree: parent?.info.worktreePath ?? '',
+          },
+          bash,
+          cols: opts.cols,
+          rows: opts.rows,
+        });
+        setupSession = spawned.info;
+        setupDone = spawned.exited;
+      } catch (err) {
+        // A setup-session spawn failure should never leave an orphaned
+        // worktree.
+        await git.worktreeRemove(bin, repoPath, worktreePath).catch(() => {});
+        throw err;
+      }
     }
 
     const info = await this.refreshStatus(bin, {
@@ -384,7 +495,7 @@ export class WorkspaceManager {
 
     this.workspaces.set(id, { info });
     this.persist();
-    return { workspace: info, session };
+    return { workspace: info, setupSession, setupDone };
   }
 
   /** Re-runs a workspace's setup scripts (the "Re-run setup" action after a
@@ -483,69 +594,10 @@ export class WorkspaceManager {
     return { scripts, untrustedCommitted };
   }
 
-  /** Launches a new workspace's agent, running any resolved setup scripts
-   * first. With no scripts (the common case) this is byte-for-byte the old
-   * behavior: launch the agent and return its session. With scripts, it
-   * returns a transient *setup* session streaming the scripts' output; the
-   * agent is launched asynchronously once setup exits 0 (see
-   * `runSetupSession`). A throw here is rolled back by `create()`'s
-   * surrounding try/catch (worktree removal). */
-  private async launchWithSetup(opts: {
-    id: string;
-    repoPath: string;
-    worktreePath: string;
-    branch: string;
-    baseBranch: string;
-    parentWorktree: string;
-    adapterId: string;
-    name?: string;
-    cols: number;
-    rows: number;
-  }): Promise<SessionInfo> {
-    const { scripts, untrustedCommitted } = this.resolveSetup(
-      opts.repoPath,
-      this.isRepoTrusted(opts.repoPath),
-    );
-    const bash = resolveBash();
-    if (scripts.length === 0 || !bash) {
-      if (scripts.length > 0 && !bash) {
-        console.warn(
-          '[workspace-manager] setup scripts configured but no bash found — launching agent directly',
-        );
-      }
-      // No setup to run — today's exact behavior: launch the agent directly.
-      return this.sessionManager.create({
-        adapterId: opts.adapterId,
-        cwd: opts.worktreePath,
-        name: opts.name,
-        cols: opts.cols,
-        rows: opts.rows,
-      });
-    }
-    return this.runSetupSession({
-      scripts,
-      untrustedCount: untrustedCommitted.length,
-      worktree: {
-        id: opts.id,
-        repoPath: opts.repoPath,
-        worktreePath: opts.worktreePath,
-        branch: opts.branch,
-        baseBranch: opts.baseBranch,
-        parentWorktree: opts.parentWorktree,
-      },
-      adapterId: opts.adapterId,
-      name: opts.name,
-      bash,
-      cols: opts.cols,
-      rows: opts.rows,
-    });
-  }
-
-  /** Spawns the setup session and wires the post-success agent launch. On
-   * exit 0 the recorded agent is launched and broadcast as a normal
-   * `session.created` (the UI surfaces it in the focused pane); on any other
-   * exit nothing launches — the worktree and its setup logs stay for the
-   * user to inspect and re-run. */
+  /** Spawns the setup session and wires the post-success agent launch —
+   * see `spawnSetupSession`/`launchAgentAfterSetup` for each half. Used by
+   * `runSetup` ("Re-run setup"); `create()` composes the same halves itself
+   * so `createCore` stays agent-less. */
   private runSetupSession(params: {
     scripts: SetupScript[];
     untrustedCount: number;
@@ -563,6 +615,36 @@ export class WorkspaceManager {
     cols: number;
     rows: number;
   }): SessionInfo {
+    const { info, exited } = this.spawnSetupSession(params);
+    this.launchAgentAfterSetup(exited, {
+      adapterId: params.adapterId,
+      cwd: params.worktree.worktreePath,
+      name: params.name,
+      cols: params.cols,
+      rows: params.rows,
+    });
+    return info;
+  }
+
+  /** Spawns the transient setup session streaming the scripts' output —
+   * spawn only, no agent wiring: what (if anything) launches after it exits
+   * is the caller's business (`launchAgentAfterSetup` for the bundled-agent
+   * flows, `createCore`'s `setupDone` for teams). */
+  private spawnSetupSession(params: {
+    scripts: SetupScript[];
+    untrustedCount: number;
+    worktree: {
+      id: string;
+      repoPath: string;
+      worktreePath: string;
+      branch: string;
+      baseBranch: string;
+      parentWorktree: string;
+    };
+    bash: string;
+    cols: number;
+    rows: number;
+  }): { info: SessionInfo; exited: Promise<number | null> } {
     const { worktree } = params;
     const body = buildSetupBody(params.scripts, params.untrustedCount);
     const env: Record<string, string> = {
@@ -573,7 +655,7 @@ export class WorkspaceManager {
       MOIDE_PARENT_WORKTREE: worktree.parentWorktree,
       MOIDE_WORKSPACE_ID: worktree.id,
     };
-    const { info, exited } = this.sessionManager.spawnCommand({
+    return this.sessionManager.spawnCommand({
       command: params.bash,
       args: ['-lc', body],
       cwd: worktree.worktreePath,
@@ -585,15 +667,26 @@ export class WorkspaceManager {
       cols: params.cols,
       rows: params.rows,
     });
+  }
+
+  /** Wires the post-success agent launch after a setup session. On exit 0
+   * the recorded agent is launched and broadcast as a normal
+   * `session.created` (the UI surfaces it in the focused pane); on any other
+   * exit nothing launches — the worktree and its setup logs stay for the
+   * user to inspect and re-run. */
+  private launchAgentAfterSetup(
+    exited: Promise<number | null>,
+    launch: { adapterId: string; cwd: string; name?: string; cols: number; rows: number },
+  ): void {
     void exited.then((code) => {
       if (code !== 0) return; // keep worktree + logs; user re-runs
       this.sessionManager
         .create({
-          adapterId: params.adapterId,
-          cwd: worktree.worktreePath,
-          name: params.name,
-          cols: params.cols,
-          rows: params.rows,
+          adapterId: launch.adapterId,
+          cwd: launch.cwd,
+          name: launch.name,
+          cols: launch.cols,
+          rows: launch.rows,
         })
         .then((agent) =>
           this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session: agent }),
@@ -602,7 +695,6 @@ export class WorkspaceManager {
           console.error('[workspace-manager] agent launch after setup failed:', err),
         );
     });
-    return info;
   }
 
   async sync(workspaceId: string): Promise<SyncResult> {
