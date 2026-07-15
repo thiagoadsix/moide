@@ -2,7 +2,7 @@
 
 **Parent**: `.specs/features/tmux-orchestration/proposal.md` (source of truth — update its Roadmap table when this etapa changes status)
 **Prototype**: `prototypes/mockups/tmux-agent-teams/0-journey.html` (wizard → provisioning → roster = the spine this etapa ships)
-**Status**: Approved — tasks drafted (`tasks.md`, awaiting approval)
+**Status**: Shipped — 2026-07-15 (validated e2e: WS + tmux asserts + browser UAT; see `tasks.md` T17)
 
 ## Problem Statement
 
@@ -17,10 +17,10 @@ with role instructions, see them as a group. Live observability (waiting/working
 
 ## Goals
 
-- [ ] A team is created in one wizard action: N members running in ONE tmux session, ONE workspace worktree.
-- [ ] Each member launches with its role instruction (built-in templates) + optional front text as first message.
-- [ ] Teams appear as a group in the sidebar (Times tab) and as a roster grid; members reuse the whole existing session pipeline.
-- [ ] Teams survive daemon restart exactly like sessions do today (reconcile).
+- [x] A team is created in one wizard action: one tmux session PER member (see rationale below), ONE workspace worktree.
+- [x] Each member launches with its role instruction (built-in templates) + optional front text as first message.
+- [x] Teams appear as a group in the sidebar (Times tab) and as a roster grid; members reuse the whole existing session pipeline.
+- [x] Teams survive daemon restart exactly like sessions do today (reconcile).
 
 ## Out of Scope
 
@@ -63,10 +63,13 @@ claude-code instances start together in one workspace without me wiring anything
    team as failed-to-start), the team record SHALL persist, and the error SHALL surface as a typed
    `error` message — no silent partial state. (TEAM-02)
 
-**Independent Test**: create team "golden-reef" with lead + 2 workers → `tmux -L moide ls` shows
-3 sessions (`golden-reef--orchestrator`, `golden-reef--worker-1`, `golden-reef--worker-2`), each
-tagged with `@team golden-reef`; all with cwd `wt/golden-reef`; `git worktree list` shows the new
-worktree on branch `team/golden-reef`.
+**Independent Test**: create team "golden-reef" with lead + 2 workers → `tmux -L <socket> ls` shows
+3 sessions (`moide-golden-reef--orchestrator`, `moide-golden-reef--worker-1`,
+`moide-golden-reef--worker-2` — the driver's `moide-` prefix namespaces our sessions, tasks.md D1),
+each tagged with `@team golden-reef`; all with cwd = the team worktree; `git worktree list` shows
+the new worktree on branch `team/golden-reef`. ✅ PASSED 2026-07-15 (real daemon + tmux 3.6a +
+real `claude` spawns; front text delivered via send-keys — landed in the TUI input; the early
+Enter is the documented D4 best-effort limit, readiness detection is etapa 2).
 
 > **Why not one tmux session with a window per member**: our private tmux config sets
 > `prefix None` (so `Ctrl+B` reaches the agent), which makes windows non-navigable on external
@@ -96,7 +99,9 @@ holds without me pasting instructions into every terminal.
    pane, `$TMUX` resolves the private socket automatically; never hardcode `-L moide`. (TEAM-03)
 
 **Independent Test**: create a team, ask a worker "what are your standing instructions?" → answer
-reflects the worker template with this team's variables filled.
+reflects the worker template with this team's variables filled. ✅ PASSED 2026-07-15 (verified
+structurally without spending a prompt: member `renderedInstruction` has all variables filled —
+no `{{` residue — and the live session's command line carries `--append-system-prompt` with it).
 
 ### P2: Teams in the UI
 
@@ -139,21 +144,21 @@ reads as one thing, not N loose sessions.
 
 | ID | Story | What | Status |
 |---|---|---|---|
-| TEAM-01 | Create a team | Protocol: `TeamInfo`/`TeamMemberInfo` zod entities + `team.*` client/server messages; member = session + team metadata | Planned |
-| TEAM-02 | Create a team | Daemon `TeamManager`: workspace anchor + per-member tmux sessions (`<team>--<member>`, `@team/@role`) via SessionManager; partial-failure semantics | Planned |
-| TEAM-03 | Role instructions | `AgentAdapter.launch({roleInstruction?})`; claude-code → `--append-system-prompt`; built-in templates + variable render | Planned |
-| TEAM-04 | Role instructions | Front text as first message (`send-keys -l` + Enter; paste-buffer for large) | Planned |
-| TEAM-05 | Create a team | Wizard UI: name, real-branch picker, members list (fan-out only), read-only plan preview | Planned |
-| TEAM-06 | Teams in UI | Sidebar Times tab + attention badge (count / red on exit≠0) | Planned |
-| TEAM-07 | Teams in UI | Roster grid from existing signals; card click = open terminal | Planned |
-| TEAM-08 | Restarts | Team persistence + reconcile regroup + persisted rendered instructions | Planned |
-| TEAM-09 | Teams in UI | tmux-backend-only gating with visible reason on pty | Planned |
+| TEAM-01 | Create a team | Protocol: `TeamInfo`/`TeamMemberInfo` zod entities + `team.*` client/server messages; member = session + team metadata | Done |
+| TEAM-02 | Create a team | Daemon `TeamManager`: workspace anchor + per-member tmux sessions (`<team>--<member>`, `@team/@role`) via SessionManager; partial-failure semantics | Done |
+| TEAM-03 | Role instructions | `AgentAdapter.launch({roleInstruction?})`; claude-code → `--append-system-prompt`; built-in templates + variable render | Done |
+| TEAM-04 | Role instructions | Front text as first message (`send-keys -l` + Enter; paste-buffer for large) | Done (best-effort timing, D4) |
+| TEAM-05 | Create a team | Wizard UI: name, real-branch picker, members list (fan-out only), read-only plan preview | Done |
+| TEAM-06 | Teams in UI | Sidebar Times tab + attention badge (count / red on exit≠0) | Done |
+| TEAM-07 | Teams in UI | Roster grid from existing signals; card click = open terminal | Done |
+| TEAM-08 | Restarts | Team persistence + reconcile regroup + persisted rendered instructions | Done |
+| TEAM-09 | Teams in UI | tmux-backend-only gating with visible reason on pty | Done |
 
 **Coverage:** 9 total, 9 mapped to stories, 0 unmapped.
 
 ## Success Criteria
 
-- [ ] Independent tests of both P1 stories pass on macOS with brew tmux (real `claude` binary).
-- [ ] Daemon restart with a live 3-member team → `reconcile` regroups it; roster intact.
-- [ ] `pnpm -r typecheck` green; existing smoke test green; teams add zero behavior change for non-team sessions.
-- [ ] Proposal Roadmap table updated (this etapa → In progress → Shipped) in the same commits.
+- [x] Independent tests of both P1 stories pass on macOS with brew tmux (real `claude` binary) — 2026-07-15, tmux 3.6a.
+- [x] Daemon restart with a live 3-member team → `reconcile` regroups it (`1 regrouped, 0 ended`); roster intact; pty boot marks it `ended` and `team.create` returns `teams_require_tmux`.
+- [x] `pnpm -r typecheck` green; existing smoke test green (PASS); teams add zero behavior change for non-team sessions.
+- [x] Proposal Roadmap table updated in the same commit. Browser UAT also passed (wizard → provisioning → roster → member terminal, via `dev:ui` + Playwright).

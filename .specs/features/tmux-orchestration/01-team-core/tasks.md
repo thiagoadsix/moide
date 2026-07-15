@@ -2,7 +2,7 @@
 
 **Spec**: `.specs/features/tmux-orchestration/01-team-core/spec.md` (Approved)
 **Design**: inline in spec + `../proposal.md` (architecture decisions already locked there; no separate design.md)
-**Status**: Draft — awaiting approval
+**Status**: Done — all 17 tasks executed 2026-07-15 (T1–T16 via parallel subagent workflow, T17 validated live: WS e2e + tmux asserts + daemon-restart reconcile + pty gating + browser UAT). Notable deltas from plan: T9+T10+T11 landed as one commit (same file); T12 ran after T11 (both touch `index.ts` — the plan's "T12 parallel-safe" note was wrong); `team.create` carries no cols/rows (daemon defaults 80x24, terminal resizes on attach).
 
 ## Testing posture (no TESTING.md exists)
 

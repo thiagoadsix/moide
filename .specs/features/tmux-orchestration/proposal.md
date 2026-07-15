@@ -11,7 +11,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 
 | Etapa | Folder | Scope (one line) | Depends on | Status |
 |---|---|---|---|---|
-| 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | 📋 Spec approved · tasks draft ([tasks](01-team-core/tasks.md)) |
+| 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | ✅ Shipped 2026-07-15 ([tasks](01-team-core/tasks.md)) |
 | 2 · Observability | `02-observability/` | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | — |
 | 3 · Control | `03-control/` | send to one · broadcast · interrupt · respawn from the UI | 1 | — |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
