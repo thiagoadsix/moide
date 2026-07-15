@@ -6,6 +6,7 @@ import {
   ProjectInfoSchema,
   SetupScriptSchema,
   AppSettingsSchema,
+  TeamInfoSchema,
 } from '../entities.js';
 
 // ---------------------------------------------------------------------------
@@ -108,6 +109,19 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
    * `setupScripts` were edited). */
   z.object({ type: z.literal('project.updated'), project: ProjectInfoSchema }),
   z.object({ type: z.literal('project.removed'), projectId: z.string() }),
+  z.object({
+    type: z.literal('team.created'),
+    requestId: z.string(),
+    team: TeamInfoSchema,
+  }),
+  z.object({
+    type: z.literal('team.list.result'),
+    requestId: z.string(),
+    teams: z.array(TeamInfoSchema),
+  }),
+  /** Broadcast whenever a team's stored data changes (e.g. a member's
+   * `spawnStatus`, or `status` flipping to `ended`). */
+  z.object({ type: z.literal('team.updated'), team: TeamInfoSchema }),
   /** Broadcast whenever `settings.update` is processed — see its doc comment
    * on `ClientMessageSchema`. */
   z.object({ type: z.literal('settings.updated'), settings: AppSettingsSchema }),

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppSettingsSchema } from '../entities.js';
+import { AppSettingsSchema, TeamRoleSchema } from '../entities.js';
 
 // ---------------------------------------------------------------------------
 // Client -> Daemon
@@ -120,6 +120,28 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     projectId: z.string(),
     scripts: z.array(z.string()),
   }),
+  /** Creates a team: one shared worktree (branch `team/<name>` off
+   * `baseBranch`) plus one member session per entry, all spawned through the
+   * normal session pipeline — see the daemon's `TeamManager`. Exactly one
+   * `lead` member (fan-out topology); the wizard enforces it, the daemon
+   * re-validates. Answered with `team.created` or a typed `error`. */
+  z.object({
+    type: z.literal('team.create'),
+    requestId: z.string(),
+    name: z.string(),
+    repoPath: z.string(),
+    baseBranch: z.string(),
+    members: z.array(
+      z.object({
+        name: z.string(),
+        role: TeamRoleSchema,
+        /** Front/task text delivered as the member's first message after
+         * spawn (best-effort) — omitted when the wizard left it blank. */
+        front: z.string().optional(),
+      })
+    ),
+  }),
+  z.object({ type: z.literal('team.list'), requestId: z.string() }),
   /** Replaces the whole settings object — the client always sends its full,
    * locally-merged copy rather than a sparse patch, so there's no server-side
    * partial-merge to get wrong (a nested field like `claudeCode.extraArgs`
