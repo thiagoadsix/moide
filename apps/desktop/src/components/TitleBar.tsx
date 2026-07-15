@@ -6,6 +6,7 @@ import { INSTANCE_TAG, INSTANCE_COLOR } from '../lib/instance';
 import { isTauriEnv } from '../lib/daemon';
 import { useI18n } from '../i18n/I18nProvider';
 import { useSidebar } from './ui/sidebar';
+import { Button } from './ui/button';
 import { RestoreIcon } from './ui/icons/restore';
 import { XIcon, type XIconHandle } from './ui/icons/x';
 import { MaximizeIcon, type MaximizeIconHandle } from './ui/icons/maximize';
@@ -31,10 +32,10 @@ function isMacOS(): boolean {
  * on the left; Windows and Linux put minimize/maximize/close on the right.
  * The sidebar toggle sits next to whichever side the window controls are
  * on — the sidebar fully retracts when collapsed, so its own toggle can't
- * live inside it; this is the one place that's always on screen. Kept as a
- * plain custom button (not shadcn's `SidebarTrigger`) so it visually
- * matches the OS window-chrome buttons right next to it — only the
- * collapse state/toggle itself comes from `useSidebar()`.
+ * live inside it; this is the one place that's always on screen. Uses the
+ * ghost `Button` (not shadcn's `SidebarTrigger`) so it visually matches the
+ * OS window-chrome buttons right next to it — only the collapse
+ * state/toggle itself comes from `useSidebar()`.
  */
 export function TitleBar() {
   const [maximized, setMaximized] = useState(false);
@@ -72,11 +73,13 @@ export function TitleBar() {
   const mac = isMacOS();
 
   const titlebarBtn =
-    'flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm bg-transparent text-muted-foreground transition-colors duration-[120ms] ease hover:bg-card hover:text-foreground';
+    'cursor-pointer rounded-sm text-muted-foreground duration-[120ms] hover:bg-card hover:text-foreground';
 
   const minimizeBtn = (
-    <button
+    <Button
       key="minimize"
+      variant="ghost"
+      size="icon-sm"
       className={titlebarBtn}
       aria-label="Minimize"
       onClick={() => win.minimize()}
@@ -84,11 +87,13 @@ export function TitleBar() {
       onMouseLeave={() => minimizeIconRef.current?.stopAnimation()}
     >
       <MinimizeIcon ref={minimizeIconRef} size={13} />
-    </button>
+    </Button>
   );
   const maximizeBtn = (
-    <button
+    <Button
       key="maximize"
+      variant="ghost"
+      size="icon-sm"
       className={titlebarBtn}
       aria-label={maximized ? 'Restore' : 'Maximize'}
       onClick={() => win.toggleMaximize()}
@@ -100,11 +105,13 @@ export function TitleBar() {
       ) : (
         <MaximizeIcon ref={maximizeIconRef} size={13} />
       )}
-    </button>
+    </Button>
   );
   const closeBtn = (
-    <button
+    <Button
       key="close"
+      variant="ghost"
+      size="icon-sm"
       className={`${titlebarBtn} hover:bg-muted`}
       aria-label="Close"
       onClick={() => win.close()}
@@ -112,13 +119,15 @@ export function TitleBar() {
       onMouseLeave={() => closeIconRef.current?.stopAnimation()}
     >
       <XIcon ref={closeIconRef} size={13} />
-    </button>
+    </Button>
   );
 
   const controls = mac ? [closeBtn, minimizeBtn, maximizeBtn] : [minimizeBtn, maximizeBtn, closeBtn];
 
   const sidebarToggle = (
-    <button
+    <Button
+      variant="ghost"
+      size="icon-sm"
       className={titlebarBtn}
       title={t('sidebar.toggle')}
       aria-label={t('sidebar.toggle')}
@@ -138,7 +147,7 @@ export function TitleBar() {
       ) : (
         <PanelLeftCloseIcon ref={panelCloseIconRef} size={13} />
       )}
-    </button>
+    </Button>
   );
 
   return (

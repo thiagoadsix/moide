@@ -7,6 +7,7 @@ import type { DaemonClient } from '../lib/daemon';
 import { intentionallyKilledSessions } from '../lib/killed-sessions';
 import { useI18n } from '../i18n/I18nProvider';
 import { useTerminalPrefs } from '../theme/TerminalPrefsProvider';
+import { Skeleton } from './ui/skeleton';
 
 /** Neutral terminal palette matching the app's grayscale tokens — no accent
  * color, cursor included (see styles.css `:root`). */
@@ -194,9 +195,9 @@ function TerminalSkeleton() {
       aria-hidden
     >
       {widths.map((w, i) => (
-        <div
+        <Skeleton
           key={i}
-          className="h-3 flex-none animate-pulse rounded bg-card"
+          className="h-3 flex-none rounded bg-card"
           style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }}
         />
       ))}
