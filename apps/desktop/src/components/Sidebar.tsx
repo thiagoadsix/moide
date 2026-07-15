@@ -7,7 +7,18 @@ import {
   type ReactNode,
 } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { ChevronDown, Settings as SettingsIcon, Sparkles, SquareTerminal, Wrench } from 'lucide-react';
+import {
+  ChevronDown,
+  Cog,
+  Crown,
+  Search,
+  Settings as SettingsIcon,
+  Sparkles,
+  SquareTerminal,
+  Users,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   APP_DIR_NAME,
   type AdapterInfo,
@@ -15,6 +26,9 @@ import {
   type ProjectInfo,
   type SessionInfo,
   type SetupScript,
+  type TeamInfo,
+  type TeamMemberInfo,
+  type TeamRole,
   type WorkspaceInfo,
 } from '@moide/protocol';
 import { isTauriEnv, type ConnState } from '../lib/daemon';
@@ -48,8 +62,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './ui/alert-dialog';
+import { Badge } from './ui/badge';
 import { Checkbox } from './ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import {
   Dialog,
   DialogContent,
@@ -182,6 +199,16 @@ function adapterIcon(adapterId: string) {
   return adapterId === 'claude-code' ? Sparkles : SquareTerminal;
 }
 
+/** Icon per team role — the prototype's crown/gear/magnifier glyphs
+ * (`0-journey.html`) mapped to their lucide equivalents. Icons are per ROLE,
+ * not per adapter: with a single provider today an adapter icon would say
+ * nothing about what the member *does* in the team. */
+const TEAM_ROLE_ICONS: Record<TeamRole, LucideIcon> = {
+  lead: Crown,
+  worker: Cog,
+  reviewer: Search,
+};
+
 /** Short lowercase tag for a session row's right edge (e.g. "claude",
  * "shell") — the first word of the adapter's label, so a brand-new adapter
  * needs no mapping here. Falls back to the raw id when it's not in the list.
@@ -215,12 +242,24 @@ function defaultBranchName(): string {
 }
 
 /** Daemon error codes with a translated, richly formatted rendering below —
- * every other code falls back to `lastError`'s raw English text as-is. */
-const ERROR_TRANSLATION_KEYS: Record<string, string> = {
+ * every other code falls back to `lastError`'s raw English text as-is.
+ * Exported: `TeamWizard` renders its own inline copy of the same errors for
+ * the `team.create` round trip, keyed off this exact map so the wizard and
+ * this banner can never translate the same code differently. */
+export const ERROR_TRANSLATION_KEYS: Record<string, string> = {
   branch_checked_out_here: 'workspace.error.branchCheckedOutHere',
   branch_checked_out_elsewhere: 'workspace.error.branchCheckedOutElsewhere',
   base_branch_not_found: 'workspace.error.baseBranchNotFound',
   drop_file_too_large: 'pane.dropFile.tooLarge',
+  // `TeamError` codes (see the daemon's team-manager.ts) + the server's
+  // pty-backend gate — all surfaced by `team.create`.
+  teams_require_tmux: 'teams.new.requiresTmux',
+  invalid_team_name: 'teams.error.invalidTeamName',
+  no_members: 'teams.error.noMembers',
+  exactly_one_lead: 'teams.error.exactlyOneLead',
+  invalid_member_name: 'teams.error.invalidMemberName',
+  team_setup_failed: 'teams.error.setupFailed',
+  member_spawn_failed: 'teams.error.memberSpawnFailed',
 };
 
 /** Last-resort tidy-up for a daemon error with no dedicated translated
@@ -228,8 +267,9 @@ const ERROR_TRANSLATION_KEYS: Record<string, string> = {
  * shell-outs as `Command failed: <full command>\n<stderr>` — the command
  * (absolute binary paths, internal flags) is noise, so surface just the
  * stderr, or from the first `fatal:`/`error:` marker; falls back to the
- * original text when it's not that shape. */
-function cleanDaemonError(message: string): string {
+ * original text when it's not that shape. Exported for `TeamWizard`'s
+ * inline error banner (same fallback, same round-trip contract). */
+export function cleanDaemonError(message: string): string {
   const afterNewline = message.match(/\n([\s\S]+)$/);
   if (message.startsWith('Command failed:') && afterNewline) return afterNewline[1].trim();
   const marker = message.match(/\b(?:fatal|error):\s.+/i);
@@ -325,7 +365,24 @@ interface Props {
    * trust checkbox when committed scripts are being withheld. */
   setupPreview: { scripts: SetupScript[]; hasUntrustedCommitted: boolean };
   settings: AppSettings;
+  /** All teams known to the daemon — active AND ended. Ended ones render
+   * dimmed with an "encerrado" hint, never hidden: teams from a previous
+   * tmux run must still list on a pty daemon (TEAM-09). */
+  teams: TeamInfo[];
+  /** Session backend the daemon booted with (from `hello`) — teams are
+   * tmux-only (TEAM-09), so "Novo time" is disabled with a visible reason
+   * when this is `pty`. `null` until the first `hello` arrives. */
+  backend: 'pty' | 'tmux' | null;
+  /** The team whose roster the main area currently shows (owned by App,
+   * parallel to the session selection) — highlights that team's row. */
+  selectedTeamId: string | null;
   onSelect(sessionId: string): void;
+  /** Shows a team's roster in the main area — see App.tsx's `selectTeam`. */
+  onSelectTeam(teamId: string): void;
+  /** Opens the team-creation wizard (`TeamWizard`, mounted by App). Only
+   * reachable when `backend === 'tmux'` — the button is disabled with a
+   * visible reason otherwise (TEAM-09). */
+  onNewTeam(): void;
   onCreateWorkspace(opts: CreateWorkspaceOpts): Promise<CreateWorkspaceResult>;
   /** Asks the daemon to resolve which setup scripts would run for `repoPath`
    * — reply lands in `setupPreview`. */
@@ -375,6 +432,9 @@ export function Sidebar(props: Props) {
     lastErrorParams,
     branches,
     settings,
+    teams,
+    backend,
+    selectedTeamId,
     onUpdateSettings,
   } = props;
   const { locale, setLocale, t } = useI18n();
@@ -411,6 +471,10 @@ export function Sidebar(props: Props) {
       ? cleanDaemonError(lastError)
       : lastError;
 
+  /** Which sidebar tab is showing — Sessões (the entire pre-teams sidebar,
+   * unchanged) or Times. Ephemeral, defaults to Sessões, so every non-team
+   * path renders exactly what it did before the tabs existed. */
+  const [sidebarTab, setSidebarTab] = useState<'sessions' | 'teams'>('sessions');
   const [newWorkspaceDialogOpen, setNewWorkspaceDialogOpen] = useState(false);
   const [repoPath, setRepoPath] = useState(() => localStorage.getItem(LAST_REPO_STORAGE_KEY) ?? '');
   const [branch, setBranch] = useState('');
@@ -494,6 +558,7 @@ export function Sidebar(props: Props) {
   const [autoNameChecked, setAutoNameChecked] = useState(false);
   const namingInputRef = useRef<HTMLInputElement>(null);
   const newWorkspacePlusRef = useRef<PlusIconHandle>(null);
+  const newTeamPlusRef = useRef<PlusIconHandle>(null);
   const addProjectFolderRef = useRef<FolderPlusIconHandle>(null);
   const branchShuffleRef = useRef<RefreshCwIconHandle>(null);
   const wsAddProjectLinkIconRef = useRef<PlusIconHandle>(null);
@@ -1201,6 +1266,112 @@ export function Sidebar(props: Props) {
     );
   };
 
+  // ---- Times tab (TEAM-06/09) ----------------------------------------------
+  // A member IS a session with team metadata — everything live about it
+  // (running/exited, exit code) is read off the session list via `sessionId`,
+  // never duplicated on the team record.
+  const sessionById = new Map(sessions.map((s) => [s.id, s]));
+  const activeTeams = teams.filter((team) => team.status === 'active');
+  /** The Times tab badge count — total members across *active* teams (ended
+   * teams still list, but their members no longer demand attention). */
+  const teamMemberCount = activeTeams.reduce((n, team) => n + team.members.length, 0);
+  /** Red-badge condition: any active-team member whose session exited with a
+   * non-zero code, or that never came up at all (`failed-to-start`). A tab
+   * that hides state must surface it — see the prototype's attention badge. */
+  const teamNeedsAttention = activeTeams.some((team) =>
+    team.members.some((member) => {
+      if (member.spawnStatus === 'failed-to-start') return true;
+      const exitCode = sessionById.get(member.sessionId)?.exitCode ?? null;
+      return exitCode !== null && exitCode !== 0;
+    }),
+  );
+
+  const renderTeamMemberRow = (member: TeamMemberInfo) => {
+    const session = sessionById.get(member.sessionId);
+    const running = session?.status === 'running';
+    const exitCode = session?.exitCode ?? null;
+    const failed = member.spawnStatus === 'failed-to-start' || (exitCode !== null && exitCode !== 0);
+    // Clicking a member opens it as a normal terminal session — the whole
+    // existing select/attach/replay flow, nothing team-specific. A member
+    // whose session is gone (removed) has nothing to open.
+    const memberSelected = session !== undefined && selectedId === session.id;
+    const RoleIcon = TEAM_ROLE_ICONS[member.role];
+    return (
+      <SidebarMenuSubItem key={member.id}>
+        <div
+          role="button"
+          tabIndex={0}
+          className={cn(
+            'group/row flex items-center gap-[5px] rounded-sm border px-2 py-1 text-[12.5px]',
+            railClass(running),
+            memberSelected ? 'border-border bg-sidebar-accent' : 'border-transparent hover:bg-sidebar-accent',
+            session ? 'cursor-pointer' : 'cursor-default opacity-60',
+          )}
+          onClick={() => session && props.onSelect(session.id)}
+          onKeyDown={(e) => {
+            if (session && (e.key === 'Enter' || e.key === ' ')) props.onSelect(session.id);
+          }}
+        >
+          <span
+            className="flex flex-none items-center text-muted-foreground"
+            title={t(`teams.member.role.${member.role}`)}
+          >
+            <RoleIcon size={12} />
+          </span>
+          <span className={sessionTitleClass}>{member.name}</span>
+          <span
+            className={cn(
+              'flex-none font-mono text-[10px] tracking-[0.03em]',
+              failed ? 'text-destructive' : running ? 'text-dim' : 'text-dim/70',
+            )}
+          >
+            {member.spawnStatus === 'failed-to-start'
+              ? t('teams.member.failedToStart')
+              : running
+                ? t('session.status.running')
+                : t('session.status.exited')}
+          </span>
+        </div>
+      </SidebarMenuSubItem>
+    );
+  };
+
+  const renderTeamNode = (team: TeamInfo) => {
+    const ended = team.status === 'ended';
+    const isTeamSelected = selectedTeamId === team.id;
+    const teamRunning =
+      !ended && team.members.some((m) => sessionById.get(m.sessionId)?.status === 'running');
+    return (
+      // Ended teams stay listed (never auto-deleted, see `TeamInfo.status`),
+      // just dimmed as a whole with an explicit "encerrado" tag on the row.
+      <SidebarMenuItem key={team.id} className={cn(ended && 'opacity-55')}>
+        <div
+          role="button"
+          tabIndex={0}
+          title={team.branch}
+          className={cn(
+            'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border border-transparent px-2 py-1.5',
+            railClass(teamRunning),
+            isTeamSelected ? 'border-border bg-sidebar-accent' : 'hover:bg-sidebar-accent',
+          )}
+          onClick={() => props.onSelectTeam(team.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') props.onSelectTeam(team.id);
+          }}
+        >
+          <span className={sessionTitleClass}>{team.name}</span>
+          <span className={workspaceBadgeClass} title={team.branch}>
+            {team.branch}
+          </span>
+          {ended ? <span className={workspaceBadgeClass}>{t('teams.status.ended')}</span> : null}
+        </div>
+        <SidebarMenuSub className="mt-0.5 ml-3 border-transparent px-0">
+          {team.members.map((member) => renderTeamMemberRow(member))}
+        </SidebarMenuSub>
+      </SidebarMenuItem>
+    );
+  };
+
   return (
     <>
       {/* shadcn's default `h-svh` sizes the sidebar to the *viewport* height,
@@ -1215,157 +1386,247 @@ export function Sidebar(props: Props) {
         className="h-full text-sidebar-foreground"
       >
         <SidebarContent>
-          <SidebarGroup className="flex min-h-0 flex-1 flex-col">
-            <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
-              <GitBranchIcon size={12} className="flex-none opacity-60" />
-              <span>{t('workspace.group.label')}</span>
-            </SidebarGroupLabel>
-
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  data-tour="sidebar.new-workspace"
-                  className={navItemBase}
-                  onClick={openNewWorkspaceDialog}
-                  onMouseEnter={() => newWorkspacePlusRef.current?.startAnimation()}
-                  onMouseLeave={() => newWorkspacePlusRef.current?.stopAnimation()}
-                >
-                  <PlusIcon ref={newWorkspacePlusRef} size={14} className="flex-none" />
-                  <span className={navItemLabelClass}>{t('workspace.new.action')}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  className={navItemBase}
-                  onClick={() => setAddProjectDialogOpen(true)}
-                  onMouseEnter={() => addProjectFolderRef.current?.startAnimation()}
-                  onMouseLeave={() => addProjectFolderRef.current?.stopAnimation()}
-                >
-                  <FolderPlusIcon ref={addProjectFolderRef} size={14} className="flex-none" />
-                  <span className={navItemLabelClass}>{t('workspace.project.add')}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-
-            <SidebarSeparator className="my-2" />
-            <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
-              <FolderIcon size={12} className="flex-none opacity-60" />
-              <span>{t('workspace.projects.label')}</span>
-            </SidebarGroupLabel>
-
-            <SidebarMenu data-tour="sidebar.session-list" className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
-              {projects.length === 0 ? (
-                <li className="px-2 py-1 text-[12.5px] text-muted-foreground">{t('workspace.list.empty')}</li>
-              ) : (
-                projects.map((project) => {
-                  const projectWorkspaces = rootWorkspacesByRepo.get(project.repoPath) ?? [];
-                  const projectCollapsed = collapsedProjects.has(project.id);
-                  // Plain closure var, not `useRef` — runs per project inside
-                  // a loop, so a hook here would break the rules of hooks.
-                  let newFromProjectIconHandle: PlusIconHandle | null = null;
-                  let removeProjectIconHandle: XIconHandle | null = null;
-                  return (
-                    <SidebarMenuItem
-                      key={project.id}
-                      className="[&+&]:mt-1 [&+&]:border-t [&+&]:border-border [&+&]:pt-1"
+          {/* Sessões | Times — each mode gets the sidebar's full height
+            * instead of fighting for it (prototype 0-journey.html). The cost
+            * of a tab is hidden state, paid back by the attention badge on
+            * the Times trigger: member count, red when any member needs a
+            * look, visible from the other tab. */}
+          <Tabs
+            value={sidebarTab}
+            onValueChange={(v) => setSidebarTab(v as 'sessions' | 'teams')}
+            className="flex min-h-0 flex-1 flex-col gap-1"
+          >
+            <div className="px-2 pt-2">
+              <TabsList className="h-7 w-full">
+                <TabsTrigger value="sessions" className="text-xs">
+                  {t('sidebar.tabs.sessions')}
+                </TabsTrigger>
+                <TabsTrigger value="teams" className="gap-1.5 text-xs">
+                  {t('sidebar.tabs.teams')}
+                  {teamMemberCount > 0 ? (
+                    <Badge
+                      variant={teamNeedsAttention ? 'destructive' : 'secondary'}
+                      title={teamNeedsAttention ? t('teams.badge.failed') : undefined}
+                      className="h-4 min-w-4 flex-none rounded-full px-1 font-mono text-[10px] tabular-nums"
                     >
-                      <Collapsible
-                        open={!projectCollapsed}
-                        onOpenChange={(open) =>
-                          setCollapsedProjects((prev) => {
-                            const next = new Set(prev);
-                            if (open) next.delete(project.id);
-                            else next.add(project.id);
-                            return next;
-                          })
-                        }
-                      >
-                        <CollapsibleTrigger asChild>
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            className="group/proj flex cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent"
-                            onKeyDown={(e) => {
-                              // A plain div doesn't get native button
-                              // Enter/Space activation the way
-                              // CollapsibleTrigger's default `<button>`
-                              // rendering would — restored manually here
-                              // since `asChild` swaps it for this div.
-                              if (e.key !== 'Enter' && e.key !== ' ') return;
-                              e.preventDefault();
-                              setCollapsedProjects((prev) => toggleSetMember(prev, project.id));
-                            }}
+                      {teamMemberCount}
+                    </Badge>
+                  ) : null}
+                </TabsTrigger>
+              </TabsList>
+            </div>
+
+            <TabsContent value="sessions" className="flex min-h-0 flex-col">
+              <SidebarGroup className="flex min-h-0 flex-1 flex-col">
+                <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
+                  <GitBranchIcon size={12} className="flex-none opacity-60" />
+                  <span>{t('workspace.group.label')}</span>
+                </SidebarGroupLabel>
+    
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      data-tour="sidebar.new-workspace"
+                      className={navItemBase}
+                      onClick={openNewWorkspaceDialog}
+                      onMouseEnter={() => newWorkspacePlusRef.current?.startAnimation()}
+                      onMouseLeave={() => newWorkspacePlusRef.current?.stopAnimation()}
+                    >
+                      <PlusIcon ref={newWorkspacePlusRef} size={14} className="flex-none" />
+                      <span className={navItemLabelClass}>{t('workspace.new.action')}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      className={navItemBase}
+                      onClick={() => setAddProjectDialogOpen(true)}
+                      onMouseEnter={() => addProjectFolderRef.current?.startAnimation()}
+                      onMouseLeave={() => addProjectFolderRef.current?.stopAnimation()}
+                    >
+                      <FolderPlusIcon ref={addProjectFolderRef} size={14} className="flex-none" />
+                      <span className={navItemLabelClass}>{t('workspace.project.add')}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </SidebarMenu>
+    
+                <SidebarSeparator className="my-2" />
+                <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
+                  <FolderIcon size={12} className="flex-none opacity-60" />
+                  <span>{t('workspace.projects.label')}</span>
+                </SidebarGroupLabel>
+    
+                <SidebarMenu data-tour="sidebar.session-list" className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
+                  {projects.length === 0 ? (
+                    <li className="px-2 py-1 text-[12.5px] text-muted-foreground">{t('workspace.list.empty')}</li>
+                  ) : (
+                    projects.map((project) => {
+                      const projectWorkspaces = rootWorkspacesByRepo.get(project.repoPath) ?? [];
+                      const projectCollapsed = collapsedProjects.has(project.id);
+                      // Plain closure var, not `useRef` — runs per project inside
+                      // a loop, so a hook here would break the rules of hooks.
+                      let newFromProjectIconHandle: PlusIconHandle | null = null;
+                      let removeProjectIconHandle: XIconHandle | null = null;
+                      return (
+                        <SidebarMenuItem
+                          key={project.id}
+                          className="[&+&]:mt-1 [&+&]:border-t [&+&]:border-border [&+&]:pt-1"
+                        >
+                          <Collapsible
+                            open={!projectCollapsed}
+                            onOpenChange={(open) =>
+                              setCollapsedProjects((prev) => {
+                                const next = new Set(prev);
+                                if (open) next.delete(project.id);
+                                else next.add(project.id);
+                                return next;
+                              })
+                            }
                           >
-                            <ChevronLeftIcon
-                              size={14}
-                              className={cn(
-                                chevronClass(projectCollapsed),
-                                projectCollapsed && 'group-hover/proj:text-foreground',
+                            <CollapsibleTrigger asChild>
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                className="group/proj flex cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent"
+                                onKeyDown={(e) => {
+                                  // A plain div doesn't get native button
+                                  // Enter/Space activation the way
+                                  // CollapsibleTrigger's default `<button>`
+                                  // rendering would — restored manually here
+                                  // since `asChild` swaps it for this div.
+                                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                                  e.preventDefault();
+                                  setCollapsedProjects((prev) => toggleSetMember(prev, project.id));
+                                }}
+                              >
+                                <ChevronLeftIcon
+                                  size={14}
+                                  className={cn(
+                                    chevronClass(projectCollapsed),
+                                    projectCollapsed && 'group-hover/proj:text-foreground',
+                                  )}
+                                />
+                                <FolderIcon size={13} className="flex-none opacity-75" />
+                                <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={project.repoPath}>
+                                  {project.name}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  className={rowXAlwaysVisibleClass}
+                                  title={t('workspace.new.action')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openFormForProject(project.repoPath);
+                                  }}
+                                  onMouseEnter={() => newFromProjectIconHandle?.startAnimation()}
+                                  onMouseLeave={() => newFromProjectIconHandle?.stopAnimation()}
+                                >
+                                  <PlusIcon ref={(handle) => { newFromProjectIconHandle = handle; }} size={12} />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  className={rowXAlwaysVisibleClass}
+                                  title={t('workspace.project.setup')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openProjectSetup(project);
+                                  }}
+                                >
+                                  <Wrench size={12} />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  className={rowXAlwaysVisibleClass}
+                                  title={t('workspace.project.remove')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    props.onRemoveProject(project.id);
+                                  }}
+                                  onMouseEnter={() => removeProjectIconHandle?.startAnimation()}
+                                  onMouseLeave={() => removeProjectIconHandle?.stopAnimation()}
+                                >
+                                  <XIcon ref={(handle) => { removeProjectIconHandle = handle; }} size={12} />
+                                </Button>
+                              </div>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent>
+                              {projectWorkspaces.length === 0 ? (
+                                <p className="m-0 px-2 pt-0.5 pb-1 text-xs text-dim">{t('workspace.list.empty')}</p>
+                              ) : (
+                                <SidebarMenu>{projectWorkspaces.map((ws) => renderWorkspaceNode(ws, 0))}</SidebarMenu>
                               )}
-                            />
-                            <FolderIcon size={13} className="flex-none opacity-75" />
-                            <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={project.repoPath}>
-                              {project.name}
-                            </span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              className={rowXAlwaysVisibleClass}
-                              title={t('workspace.new.action')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openFormForProject(project.repoPath);
-                              }}
-                              onMouseEnter={() => newFromProjectIconHandle?.startAnimation()}
-                              onMouseLeave={() => newFromProjectIconHandle?.stopAnimation()}
-                            >
-                              <PlusIcon ref={(handle) => { newFromProjectIconHandle = handle; }} size={12} />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              className={rowXAlwaysVisibleClass}
-                              title={t('workspace.project.setup')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openProjectSetup(project);
-                              }}
-                            >
-                              <Wrench size={12} />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              className={rowXAlwaysVisibleClass}
-                              title={t('workspace.project.remove')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                props.onRemoveProject(project.id);
-                              }}
-                              onMouseEnter={() => removeProjectIconHandle?.startAnimation()}
-                              onMouseLeave={() => removeProjectIconHandle?.stopAnimation()}
-                            >
-                              <XIcon ref={(handle) => { removeProjectIconHandle = handle; }} size={12} />
-                            </Button>
-                          </div>
-                        </CollapsibleTrigger>
-                        <CollapsibleContent>
-                          {projectWorkspaces.length === 0 ? (
-                            <p className="m-0 px-2 pt-0.5 pb-1 text-xs text-dim">{t('workspace.list.empty')}</p>
-                          ) : (
-                            <SidebarMenu>{projectWorkspaces.map((ws) => renderWorkspaceNode(ws, 0))}</SidebarMenu>
-                          )}
-                        </CollapsibleContent>
-                      </Collapsible>
-                    </SidebarMenuItem>
-                  );
-                })
-              )}
-            </SidebarMenu>
-          </SidebarGroup>
+                            </CollapsibleContent>
+                          </Collapsible>
+                        </SidebarMenuItem>
+                      );
+                    })
+                  )}
+                </SidebarMenu>
+              </SidebarGroup>
+            </TabsContent>
+
+            <TabsContent value="teams" className="flex min-h-0 flex-col">
+              <SidebarGroup className="flex min-h-0 flex-1 flex-col">
+                <SidebarGroupLabel className="gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-dim">
+                  <Users size={12} className="flex-none opacity-60" />
+                  <span>{t('teams.group.label')}</span>
+                </SidebarGroupLabel>
+
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    {backend === 'pty' ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          {/* A disabled button swallows pointer events, so the
+                            * tooltip anchors on this wrapper span instead —
+                            * TEAM-09 wants the *reason* visible, not just an
+                            * inert disabled state. */}
+                          <span className="block w-full" tabIndex={0}>
+                            <SidebarMenuButton className={navItemBase} disabled>
+                              <PlusIcon size={14} className="flex-none" />
+                              <span className={navItemLabelClass}>{t('teams.new.action')}</span>
+                            </SidebarMenuButton>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom">{t('teams.new.requiresTmux')}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <SidebarMenuButton
+                        className={navItemBase}
+                        // Also disabled while `backend` is still unknown
+                        // (`null`, pre-`hello`) — no tooltip then: there is
+                        // no reason to explain yet, just no daemon answer.
+                        disabled={backend === null}
+                        onClick={() => props.onNewTeam()}
+                        onMouseEnter={() => newTeamPlusRef.current?.startAnimation()}
+                        onMouseLeave={() => newTeamPlusRef.current?.stopAnimation()}
+                      >
+                        <PlusIcon ref={newTeamPlusRef} size={14} className="flex-none" />
+                        <span className={navItemLabelClass}>{t('teams.new.action')}</span>
+                      </SidebarMenuButton>
+                    )}
+                  </SidebarMenuItem>
+                </SidebarMenu>
+
+                <SidebarSeparator className="my-2" />
+
+                <SidebarMenu className="min-h-0 flex-1 overflow-y-auto border-l border-border pl-[5px]">
+                  {teams.length === 0 ? (
+                    <li className="px-2 py-1 text-[12.5px] text-muted-foreground">
+                      {t('teams.list.empty')}
+                    </li>
+                  ) : (
+                    teams.map((team) => renderTeamNode(team))
+                  )}
+                </SidebarMenu>
+              </SidebarGroup>
+            </TabsContent>
+          </Tabs>
         </SidebarContent>
 
         <SidebarFooter>

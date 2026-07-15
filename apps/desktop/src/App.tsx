@@ -5,6 +5,8 @@ import type {
   ProjectInfo,
   SessionInfo,
   SetupScript,
+  TeamInfo,
+  TeamRole,
   WorkspaceInfo,
 } from '@moide/protocol';
 import { DEFAULT_CONTEXT_INDICATOR_FIELDS } from '@moide/protocol';
@@ -14,6 +16,8 @@ import {
   type CreateWorkspaceResult,
 } from './components/Sidebar';
 import { SidebarProvider } from './components/ui/sidebar';
+import { TeamRoster } from './components/TeamRoster';
+import { TeamWizard } from './components/TeamWizard';
 import { TooltipProvider } from './components/ui/tooltip';
 import { PaneView, type DropZone } from './components/PaneView';
 import { TitleBar } from './components/TitleBar';
@@ -58,6 +62,46 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+/** Wizard-side inputs for `team.create` — mirrors the wire message's
+ * `members` entries 1:1 (see `ClientMessage` in `@moide/protocol`). */
+export interface CreateTeamMemberOpts {
+  name: string;
+  role: TeamRole;
+  /** Front/task text delivered as the member's first message after spawn —
+   * omitted when the wizard left it blank. */
+  front?: string;
+}
+
+export interface CreateTeamOpts {
+  name: string;
+  repoPath: string;
+  baseBranch: string;
+  members: CreateTeamMemberOpts[];
+}
+
+/** Same shape as `CreateWorkspaceResult` (the wizard waits on the daemon's
+ * actual reply, never closes optimistically), plus `teamId` on success so the
+ * wizard can `selectTeam` the team it just created, and `params` on failure
+ * (the typed `error`'s interpolation values, e.g. `{{count}}` for
+ * `exactly_one_lead`) so the wizard renders translated copy. */
+export interface CreateTeamResult {
+  ok: boolean;
+  teamId?: string;
+  code?: string;
+  message?: string;
+  params?: Record<string, string>;
+}
+
+/** Replace-or-append by id. `team.updated` can legitimately arrive for a team
+ * this client has never seen — on partial creation failure the daemon sends
+ * NO `team.created`, only `team.updated` broadcasts as members come up plus a
+ * typed `error` — so both team handlers must insert, not just map. */
+function upsertTeam(prev: TeamInfo[], team: TeamInfo): TeamInfo[] {
+  return prev.some((t) => t.id === team.id)
+    ? prev.map((t) => (t.id === team.id ? team : t))
+    : [...prev, team];
+}
+
 export default function App() {
   const client = useMemo(() => new DaemonClient(), []);
   /** Resolves the promise `createWorkspace()` returned for a given
@@ -70,6 +114,10 @@ export default function App() {
    * `error` case below already populates `lastError`/`lastErrorCode` for
    * that, same as every other daemon error). */
   const pendingDropFiles = useRef(new Map<string, (path: string | null) => void>());
+  /** Same pattern as `pendingCreates`, for the team wizard's `team.create`
+   * round trip — resolved by `team.created` (success) or a typed `error`
+   * carrying the same requestId (validation / partial-failure cases). */
+  const pendingTeamCreates = useRef(new Map<string, (result: CreateTeamResult) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -77,6 +125,20 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [teams, setTeams] = useState<TeamInfo[]>([]);
+  /** Which session backend the daemon booted with (from `hello`) — teams are
+   * tmux-only (spec TEAM-09), so the Times UI gates creation on this. `null`
+   * until the first `hello` arrives. */
+  const [backend, setBackend] = useState<'pty' | 'tmux' | null>(null);
+  /** The team whose roster the main area shows — parallel to the session
+   * selection (which stays derived from pane-tree focus, see `selectedId`
+   * below) because a team selection has no pane to derive from. Non-null wins:
+   * the roster replaces the pane view; picking a session clears it back to
+   * terminals. Always `null` on non-team paths, so they are untouched. */
+  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+  /** Whether the team-creation wizard dialog is showing — opened by the
+   * sidebar's "Novo time" (already gated there on the tmux backend). */
+  const [teamWizardOpen, setTeamWizardOpen] = useState(false);
   const [paneTree, setPaneTree] = useState<PaneNode>(() => createRootPane());
   const [focusedPaneId, setFocusedPaneIdState] = useState(ROOT_PANE_ID);
   /** Mirrors `focusedPaneId` for the WS message handler below, which is
@@ -129,6 +191,10 @@ export default function App() {
     client.send({ type: 'workspace.list', requestId: crypto.randomUUID() });
   };
 
+  const refreshTeams = () => {
+    client.send({ type: 'team.list', requestId: crypto.randomUUID() });
+  };
+
   useEffect(() => {
     const offState = client.onState(setConnState);
     const offMessage = client.onMessage((msg) => {
@@ -139,6 +205,7 @@ export default function App() {
           setWorkspaces(msg.workspaces);
           setProjects(msg.projects);
           setSettings(msg.settings);
+          setBackend(msg.backend);
           // Re-apply tour completions the daemon never received (e.g. the tour
           // was finished while the socket was down) — otherwise this `hello`
           // would silently revert them to the server's older copy.
@@ -161,6 +228,9 @@ export default function App() {
             }
           }
           refreshWorkspaces();
+          // Teams aren't in `hello` — fetched on every (re)connect, same as
+          // the `workspace.list` refresh above.
+          refreshTeams();
           break;
         case 'session.updated':
           setSessions((prev) => prev.map((s) => (s.id === msg.session.id ? msg.session : s)));
@@ -241,6 +311,30 @@ export default function App() {
         case 'project.removed':
           setProjects((prev) => prev.filter((p) => p.id !== msg.projectId));
           break;
+        case 'team.created': {
+          // Upsert, not append — the daemon broadcasts `team.updated` as each
+          // member comes up DURING creation, so by the time this direct reply
+          // arrives the team is usually already in state.
+          setTeams((prev) => upsertTeam(prev, msg.team));
+          const resolve = pendingTeamCreates.current.get(msg.requestId);
+          if (resolve) {
+            pendingTeamCreates.current.delete(msg.requestId);
+            resolve({ ok: true, teamId: msg.team.id });
+          }
+          break;
+        }
+        case 'team.updated':
+          setTeams((prev) => upsertTeam(prev, msg.team));
+          break;
+        case 'team.list.result':
+          setTeams(msg.teams);
+          // A reconnect can land on a daemon that no longer knows the selected
+          // team (e.g. fresh config dir) — drop the selection rather than
+          // leave the main area pointing at a roster that no longer exists.
+          setSelectedTeamId((prev) =>
+            prev !== null && msg.teams.some((team) => team.id === prev) ? prev : null,
+          );
+          break;
         case 'settings.updated':
           setSettings(msg.settings);
           break;
@@ -262,6 +356,18 @@ export default function App() {
           if (resolveDropFile && msg.requestId) {
             pendingDropFiles.current.delete(msg.requestId);
             resolveDropFile(null);
+          }
+          const resolveTeamCreate = msg.requestId
+            ? pendingTeamCreates.current.get(msg.requestId)
+            : undefined;
+          if (resolveTeamCreate && msg.requestId) {
+            pendingTeamCreates.current.delete(msg.requestId);
+            resolveTeamCreate({
+              ok: false,
+              code: msg.code,
+              message: msg.message,
+              params: msg.params,
+            });
           }
           break;
         }
@@ -295,6 +401,9 @@ export default function App() {
    * already-open session from the sidebar would silently duplicate it
    * across two panes with no visible sign that's what happened. */
   const selectSession = (sessionId: string) => {
+    // Picking a session always returns the main area to the terminals — a
+    // no-op (`null` already) on every non-team path.
+    setSelectedTeamId(null);
     const existingPaneId = findPaneForSession(paneTree, sessionId);
     if (existingPaneId) {
       setFocusedPaneId(existingPaneId);
@@ -302,6 +411,13 @@ export default function App() {
       setPaneTree((prev) => assignSession(prev, focusedPaneId, sessionId));
     }
     refreshWorkspaces();
+  };
+
+  /** Shows `teamId`'s roster in the main area (replacing the pane view) —
+   * the pane tree itself is left untouched, so clearing the selection (via
+   * `selectSession`) restores the exact terminal layout the user had. */
+  const selectTeam = (teamId: string) => {
+    setSelectedTeamId(teamId);
   };
 
   const splitFocusedPane = (paneId: string, orientation: 'horizontal' | 'vertical') => {
@@ -353,6 +469,28 @@ export default function App() {
       trustRepoSetup: opts.trustRepoSetup,
       cols: 80,
       rows: 24,
+    });
+    return promise;
+  };
+
+  /** `team.create` round trip, same contract as `createWorkspace`: the
+   * returned promise resolves only when the daemon actually replies —
+   * `team.created` (ok, with the new `teamId`) or a typed `error` for this
+   * requestId (validation, `teams_require_tmux`, partial spawn failure...).
+   * No optimistic state: the team itself lands via `team.updated` /
+   * `team.created` handlers above. */
+  const createTeam = (opts: CreateTeamOpts): Promise<CreateTeamResult> => {
+    const requestId = crypto.randomUUID();
+    const promise = new Promise<CreateTeamResult>((resolve) => {
+      pendingTeamCreates.current.set(requestId, resolve);
+    });
+    client.send({
+      type: 'team.create',
+      requestId,
+      name: opts.name,
+      repoPath: opts.repoPath,
+      baseBranch: opts.baseBranch,
+      members: opts.members,
     });
     return promise;
   };
@@ -537,6 +675,11 @@ export default function App() {
   // split panes, two sessions can be visible side by side at once, and the
   // sidebar needs to mark both, not just whichever pane has focus.
   const visibleSessionIds = collectVisibleSessionIds(paneTree);
+  // Non-null while a team is selected — the main area then shows its roster
+  // instead of the pane view (spec TEAM-07). The pane tree state is left
+  // untouched underneath, so picking any session (which clears the team
+  // selection, see `selectSession`) restores the exact terminal layout.
+  const selectedTeam = teams.find((team) => team.id === selectedTeamId) ?? null;
 
   return (
     <TooltipProvider>
@@ -582,7 +725,12 @@ export default function App() {
             branches={branches}
             setupPreview={setupPreview}
             settings={settings}
+            teams={teams}
+            backend={backend}
+            selectedTeamId={selectedTeamId}
             onSelect={selectSession}
+            onSelectTeam={selectTeam}
+            onNewTeam={() => setTeamWizardOpen(true)}
             onCreateWorkspace={createWorkspace}
             onResolveSetup={resolveSetup}
             onRunSetup={runSetup}
@@ -601,25 +749,47 @@ export default function App() {
           />
 
           <main className="ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)] transition-[margin] duration-200 ease-linear peer-data-[state=collapsed]:ml-0">
-            <PaneView
-              node={paneTree}
-              sessions={sessions}
-              client={client}
-              focusedPaneId={focusedPaneId}
-              multiplePanes={multiplePanes}
-              contextIndicator={settings.contextIndicator}
-              onFocus={setFocusedPaneId}
-              onSplit={splitFocusedPane}
-              onClose={closeFocusedPane}
-              onSizesChange={resizePane}
-              onDropSession={dropSessionOnPane}
-              onDropFiles={dropFilesOnSession}
-              onCreateSession={createSession}
-              onRemoveSession={removeSession}
-            />
+            {selectedTeam ? (
+              <TeamRoster
+                team={selectedTeam}
+                sessions={sessions}
+                workspaces={workspaces}
+                adapters={adapters}
+                contextIndicator={settings.contextIndicator}
+                onSelectSession={selectSession}
+              />
+            ) : (
+              <PaneView
+                node={paneTree}
+                sessions={sessions}
+                client={client}
+                focusedPaneId={focusedPaneId}
+                multiplePanes={multiplePanes}
+                contextIndicator={settings.contextIndicator}
+                onFocus={setFocusedPaneId}
+                onSplit={splitFocusedPane}
+                onClose={closeFocusedPane}
+                onSizesChange={resizePane}
+                onDropSession={dropSessionOnPane}
+                onDropFiles={dropFilesOnSession}
+                onCreateSession={createSession}
+                onRemoveSession={removeSession}
+              />
+            )}
           </main>
         </div>
       </SidebarProvider>
+        <TeamWizard
+          open={teamWizardOpen}
+          onOpenChange={setTeamWizardOpen}
+          projects={projects}
+          branches={branches}
+          teams={teams}
+          settings={settings}
+          onFetchBranches={fetchBranches}
+          onCreateTeam={createTeam}
+          onCreated={selectTeam}
+        />
         <TourOverlay />
         <WelcomeDialog ready={connState === 'connected'} />
       </TourProvider>

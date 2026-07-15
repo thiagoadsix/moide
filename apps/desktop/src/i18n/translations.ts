@@ -212,6 +212,72 @@ const en: Dict = {
     'and deletes its worktree from disk. The branch itself is not deleted.',
   'workspace.removeDialog.description.warning': 'This cannot be undone.',
   'workspace.removeDialog.confirm': 'Remove workspace',
+  // Times (teams) — sidebar tab, attention badge and team → members tree
+  // (TEAM-06/09). Live member status reuses `session.status.*` above.
+  'sidebar.tabs.sessions': 'Sessions',
+  'sidebar.tabs.teams': 'Teams',
+  'teams.group.label': 'Teams',
+  'teams.new.action': 'New team',
+  'teams.new.requiresTmux':
+    'Teams need the tmux backend — this daemon is running the portable PTY backend.',
+  'teams.list.empty': 'No teams yet.',
+  'teams.status.ended': 'ended',
+  'teams.badge.failed': 'A team member failed',
+  'teams.member.failedToStart': 'failed to start',
+  'teams.member.role.lead': 'lead',
+  'teams.member.role.worker': 'worker',
+  'teams.member.role.reviewer': 'reviewer',
+  // Team-creation wizard (TEAM-05) — dialog title reuses `teams.new.action`;
+  // cancel/base-branch labels reuse the `workspace.form.*` keys above.
+  'teams.wizard.subtitle':
+    'A group of agents working one branch together, in a single shared worktree.',
+  'teams.wizard.name.label': 'Team name',
+  'teams.wizard.project.label': 'Project',
+  'teams.wizard.project.placeholder': 'Pick a project',
+  'teams.wizard.project.empty': 'No projects yet — register one in the Sessions tab first.',
+  'teams.wizard.members.label': 'Members',
+  'teams.wizard.members.hint':
+    'Fan-out is the only topology: the lead coordinates, workers execute, the reviewer reviews. Exactly one lead — promote another member to transfer the role.',
+  'teams.wizard.members.add': 'Add member',
+  'teams.wizard.member.name.label': 'Member name',
+  'teams.wizard.member.role.label': 'Role',
+  'teams.wizard.member.remove': 'Remove member',
+  'teams.wizard.member.front.toggle': 'Front / first task (optional)',
+  'teams.wizard.member.front.placeholder':
+    'e.g. implement the tmux driver — owns packages/agent-host/**',
+  'teams.wizard.member.front.hint':
+    "Delivered as this member's first message right after spawn.",
+  'teams.wizard.plan.toggle': 'Execution plan (read-only)',
+  'teams.wizard.plan.hint': 'Exactly what will run — generated from the form above, not editable.',
+  'teams.wizard.plan.workspaceSection': 'Workspace — 1 worktree, 1 branch, 1 diff',
+  'teams.wizard.plan.membersSection':
+    '{{count}} member(s) — one tmux session each, on the private server',
+  'teams.wizard.plan.baseCurrent': 'current branch',
+  'teams.wizard.plan.instruction': 'role instruction: {{role}}',
+  'teams.wizard.plan.front': '+ front delivered as the first message (tmux send-keys)',
+  'teams.wizard.plan.protocol':
+    'Protocol: workers edit and never commit; the lead is the only committer; the reviewer reviews {{branch}} vs {{base}}.',
+  'teams.wizard.submit': 'Create team',
+  'teams.wizard.submitting': 'Creating…',
+  // Typed `team.create` errors (TeamError codes + the pty gate, which reuses
+  // `teams.new.requiresTmux`) — see ERROR_TRANSLATION_KEYS in Sidebar.tsx.
+  'teams.error.invalidTeamName': 'Give the team a name.',
+  'teams.error.noMembers': 'A team needs at least one member.',
+  'teams.error.exactlyOneLead': 'A team needs exactly one lead (got {{count}}).',
+  'teams.error.invalidMemberName': 'Every member needs a name.',
+  'teams.error.setupFailed':
+    'Setup scripts exited with code {{code}} — no members were started. Fix the setup and try again.',
+  'teams.error.memberSpawnFailed':
+    'Team "{{team}}" was created, but these members failed to start: {{members}}. They stay in the roster marked "failed to start".',
+  // Roster grid — the main area while a team is selected (TEAM-07). Member
+  // status/role/copy-attach copy reuses `session.status.*`,
+  // `teams.member.*` and `session.action.copyAttach*` above.
+  'teams.roster.status.active': 'active',
+  'teams.roster.endedBanner':
+    'This team has ended — the cards below show its last known state.',
+  'teams.roster.exitedWithCode': 'exited · code {{code}}',
+  'teams.roster.sessionRemoved': 'session removed',
+  'teams.roster.empty': 'No members in this team.',
   'panel.empty.title': 'No session selected',
   'panel.empty.hint': 'Create a workspace to start a terminal session.',
   'panel.terminal.ended': 'session ended',
@@ -498,6 +564,73 @@ const ptBR: Dict = {
     'e apaga o worktree do disco. A branch em si não é apagada.',
   'workspace.removeDialog.description.warning': 'Isso não pode ser desfeito.',
   'workspace.removeDialog.confirm': 'Remover workspace',
+  // Times — aba da sidebar, badge de atenção e árvore time → membros
+  // (TEAM-06/09). Status ao vivo dos membros reusa `session.status.*` acima.
+  'sidebar.tabs.sessions': 'Sessões',
+  'sidebar.tabs.teams': 'Times',
+  'teams.group.label': 'Times',
+  'teams.new.action': 'Novo time',
+  'teams.new.requiresTmux':
+    'Times exigem o backend tmux — este daemon está rodando o backend PTY portátil.',
+  'teams.list.empty': 'Nenhum time ainda.',
+  'teams.status.ended': 'encerrado',
+  'teams.badge.failed': 'Um membro do time falhou',
+  'teams.member.failedToStart': 'falhou ao iniciar',
+  'teams.member.role.lead': 'lead',
+  'teams.member.role.worker': 'worker',
+  'teams.member.role.reviewer': 'reviewer',
+  // Wizard de criação de time (TEAM-05) — o título do diálogo reusa
+  // `teams.new.action`; cancelar/branch base reusam as chaves `workspace.form.*`.
+  'teams.wizard.subtitle':
+    'Um grupo de agentes trabalhando junto numa branch, num único worktree compartilhado.',
+  'teams.wizard.name.label': 'Nome do time',
+  'teams.wizard.project.label': 'Projeto',
+  'teams.wizard.project.placeholder': 'Escolha um projeto',
+  'teams.wizard.project.empty': 'Nenhum projeto ainda — registre um na aba Sessões primeiro.',
+  'teams.wizard.members.label': 'Membros',
+  'teams.wizard.members.hint':
+    'Fan-out é a única topologia: o lead coordena, workers executam, o reviewer revisa. Exatamente um lead — promova outro membro para transferir o papel.',
+  'teams.wizard.members.add': 'Adicionar membro',
+  'teams.wizard.member.name.label': 'Nome do membro',
+  'teams.wizard.member.role.label': 'Papel',
+  'teams.wizard.member.remove': 'Remover membro',
+  'teams.wizard.member.front.toggle': 'Frente / primeira tarefa (opcional)',
+  'teams.wizard.member.front.placeholder':
+    'ex.: implementar o driver tmux — posse: packages/agent-host/**',
+  'teams.wizard.member.front.hint':
+    'Entregue como a primeira mensagem deste membro logo após o spawn.',
+  'teams.wizard.plan.toggle': 'Plano de execução (somente leitura)',
+  'teams.wizard.plan.hint':
+    'Exatamente o que vai rodar — gerado do formulário acima, não editável.',
+  'teams.wizard.plan.workspaceSection': 'Workspace — 1 worktree, 1 branch, 1 diff',
+  'teams.wizard.plan.membersSection':
+    '{{count}} membro(s) — uma sessão tmux cada, no servidor privado',
+  'teams.wizard.plan.baseCurrent': 'branch atual',
+  'teams.wizard.plan.instruction': 'instrução do papel: {{role}}',
+  'teams.wizard.plan.front': '+ frente entregue como primeira mensagem (tmux send-keys)',
+  'teams.wizard.plan.protocol':
+    'Protocolo: workers editam e nunca commitam; só o lead commita; o reviewer revisa {{branch}} vs {{base}}.',
+  'teams.wizard.submit': 'Criar time',
+  'teams.wizard.submitting': 'Criando…',
+  // Erros tipados do `team.create` (códigos do TeamError + o gate de pty, que
+  // reusa `teams.new.requiresTmux`) — ver ERROR_TRANSLATION_KEYS no Sidebar.tsx.
+  'teams.error.invalidTeamName': 'Dê um nome ao time.',
+  'teams.error.noMembers': 'O time precisa de pelo menos um membro.',
+  'teams.error.exactlyOneLead': 'O time precisa de exatamente um lead (há {{count}}).',
+  'teams.error.invalidMemberName': 'Todo membro precisa de um nome.',
+  'teams.error.setupFailed':
+    'Os scripts de setup saíram com código {{code}} — nenhum membro foi iniciado. Corrija o setup e tente de novo.',
+  'teams.error.memberSpawnFailed':
+    'O time "{{team}}" foi criado, mas estes membros falharam ao iniciar: {{members}}. Eles ficam no roster marcados como "falhou ao iniciar".',
+  // Roster — a área principal enquanto um time está selecionado (TEAM-07).
+  // Status/papel/copiar-conexão dos membros reusam `session.status.*`,
+  // `teams.member.*` e `session.action.copyAttach*` acima.
+  'teams.roster.status.active': 'ativo',
+  'teams.roster.endedBanner':
+    'Time encerrado — os cards abaixo mostram o último estado conhecido.',
+  'teams.roster.exitedWithCode': 'encerrada · código {{code}}',
+  'teams.roster.sessionRemoved': 'sessão removida',
+  'teams.roster.empty': 'Nenhum membro neste time.',
   'panel.empty.title': 'Nenhuma sessão selecionada',
   'panel.empty.hint': 'Crie um workspace para iniciar uma sessão de terminal.',
   'panel.terminal.ended': 'sessão encerrada',
