@@ -3,11 +3,13 @@ import { builtinAdapters, type AgentAdapter } from '@moide/adapters';
 import { PROTOCOL_VERSION, type AdapterInfo, type AdapterLaunchOptions } from '@moide/protocol';
 import { ptyDriver } from './backends/pty.js';
 import { detectTmux, tmuxDriver } from './backends/tmux.js';
-import { removeDaemonInfo, writeDaemonInfo } from './lib/config.js';
+import type { SessionBackendDriver } from './backends/types.js';
+import { ensureTmuxConfig, removeDaemonInfo, writeDaemonInfo } from './lib/config.js';
 import { ProjectManager } from './managers/project-manager.js';
 import { startServer } from './server.js';
 import { SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
+import { startExitWatcher } from './watchers/exit-watcher.js';
 import { startUsageWatcher } from './watchers/usage-watcher.js';
 import { WorkspaceManager } from './managers/workspace-manager.js';
 
@@ -35,19 +37,33 @@ async function detectAdapters(adapters: AgentAdapter[]): Promise<AdapterInfo[]> 
 }
 
 async function main(): Promise<void> {
-  // tmux, when available (macOS/Linux/WSL — never Windows, see
-  // `detectTmux`), makes sessions survive a daemon crash/restart, at the
-  // cost of shelling out to a real `tmux` binary for every session
-  // lifecycle op instead of talking to node-pty directly. `pty` remains
-  // the universal fallback (and the only option on Windows).
-  const driver = (await detectTmux()) ? tmuxDriver : ptyDriver;
-
   const adapterMap = new Map(builtinAdapters.map((a) => [a.id, a]));
   const adapterInfos = await detectAdapters(builtinAdapters);
 
   // broadcast é preenchido depois que o servidor sobe (referência mutável).
   let broadcast: Subscriber = () => {};
+  // SettingsManager is built *before* driver selection: `backendPreference`
+  // decides whether tmux is even probed (below), so it has to exist first.
+  // Its `broadcast` closure still resolves lazily to the real function set
+  // after the server starts — the mutable-reference pattern is unchanged.
   const settingsManager = new SettingsManager((msg) => broadcast(msg));
+
+  // tmux, when available (macOS/Linux/WSL — never Windows, see `detectTmux`),
+  // makes sessions survive a daemon crash/restart, at the cost of shelling out
+  // to a real `tmux` binary for every session lifecycle op instead of talking
+  // to node-pty directly. `pty` remains the universal fallback (and the only
+  // option on Windows). `backendPreference:'pty'` lets a tmux user opt out —
+  // then the detect probe is skipped entirely and the choice never changes
+  // mid-run (it only takes effect on the next daemon start).
+  let driver: SessionBackendDriver;
+  if (settingsManager.get().backendPreference === 'pty') {
+    driver = ptyDriver;
+  } else {
+    // Write the daemon-owned tmux config before probing: the probe (and every
+    // later call) passes `-f <conf>`, and tmux errors on a missing config file.
+    ensureTmuxConfig();
+    driver = (await detectTmux()) ? tmuxDriver : ptyDriver;
+  }
   const getAdapterLaunchOptions = (adapterId: string): AdapterLaunchOptions =>
     settingsManager.get().adapterLaunchOptions[adapterId] ?? { options: {}, extraArgs: [] };
   const manager = new SessionManager(
@@ -86,6 +102,15 @@ async function main(): Promise<void> {
   // Bridges each session's usage status-file → the session's `usage` bag.
   // Generic: the watcher forwards raw JSON, the session adapter parses it.
   const stopUsageWatcher = startUsageWatcher((sessionId, raw) => manager.applyUsage(sessionId, raw));
+
+  // Bridges the tmux `pane-died` hook's exit files → real per-session exit
+  // codes. Only meaningful under tmux (pty sources its code from the PTY's own
+  // exit); started after `reconcile()` so boot-time leftover files are handled
+  // there first, not raced by a live event. No-op disposer otherwise.
+  const stopExitWatcher =
+    driver.id === 'tmux'
+      ? startExitWatcher((name, code) => manager.applyBackendExit(name, code))
+      : () => {};
 
   const token = process.env.AGENT_HOST_TOKEN ?? randomBytes(24).toString('base64url');
   const server = await startServer(token, () => ({
@@ -135,6 +160,7 @@ async function main(): Promise<void> {
     console.log(`[agent-host] ${signal} — encerrando sessões...`);
     clearInterval(autoSyncTimer);
     stopUsageWatcher();
+    stopExitWatcher();
     manager.disposeAll();
     server.close();
     removeDaemonInfo();

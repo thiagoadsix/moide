@@ -2,6 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import * as pty from '@lydell/node-pty';
+import { TMUX_SOCKET_NAME, tmuxConfigPath } from '../lib/config.js';
 import type { BackendSession, SessionBackendDriver, SpawnOptions } from './types.js';
 
 const execFileP = promisify(execFile);
@@ -62,17 +63,35 @@ function cleanEnv(env: Record<string, string | undefined>): Record<string, strin
 
 const CLIENT_ENV = cleanEnv(process.env);
 
+/** `-L <socket> -f <conf>` — prepended to *every* tmux invocation so the daemon
+ * only ever talks to its own **private** server (own socket under
+ * `$TMUX_TMPDIR/tmux-<uid>/<socket>`, per-instance so dev/prod never collide)
+ * with its own config, never the user's default socket or `~/.tmux.conf`. `-f`
+ * is consumed only by the first (server-spawning) call and harmlessly ignored
+ * afterwards, so passing it unconditionally removes any ordering sensitivity.
+ * Computed per call (not cached) because `tmuxConfigPath()` reads the live
+ * config dir. */
+function serverFlags(): string[] {
+  return ['-L', TMUX_SOCKET_NAME, '-f', tmuxConfigPath()];
+}
+
 function sessionName(id: string): string {
   return `${SESSION_PREFIX}${id}`;
 }
 
 async function run(args: string[]): Promise<string> {
-  const { stdout } = await execFileP('tmux', args, { timeout: 10_000, env: CLIENT_ENV });
+  const { stdout } = await execFileP('tmux', [...serverFlags(), ...args], {
+    timeout: 10_000,
+    env: CLIENT_ENV,
+  });
   return stdout;
 }
 
 function attachClient(name: string, cols: number, rows: number): pty.IPty {
-  return pty.spawn('tmux', ['attach-session', '-t', name], {
+  // `-E` skips `update-environment`, so the agent's env stays exactly what the
+  // session was created with across every reattach (research §3.8) instead of
+  // being partially overwritten from the attaching client's environment.
+  return pty.spawn('tmux', [...serverFlags(), 'attach-session', '-E', '-t', name], {
     name: 'xterm-256color',
     cols,
     rows,
@@ -96,7 +115,10 @@ function toBackendSession(name: string, client: pty.IPty): BackendSession {
     },
     kill: () => {
       try {
-        execFileSync('tmux', ['kill-session', '-t', name], { timeout: 5000, env: CLIENT_ENV });
+        execFileSync('tmux', [...serverFlags(), 'kill-session', '-t', name], {
+          timeout: 5000,
+          env: CLIENT_ENV,
+        });
       } catch {
         // already gone
       }
@@ -116,12 +138,16 @@ export const tmuxDriver: SessionBackendDriver = {
   id: 'tmux',
   caps: { survivesDaemonRestart: true, externalAttach: true },
 
-  spawn({ command, args, cwd, env, cols, rows }: SpawnOptions) {
+  spawn({ command, args, cwd, sessionEnv, cols, rows }: SpawnOptions) {
     const name = sessionName(randomUUID());
-    const envFlags = Object.entries(cleanEnv(env)).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
+    // Only the per-session allow-list goes through `-e` — the base env is the
+    // private server's global env, frozen from the daemon at first spawn
+    // (research §3.8). `env` (the full base) is deliberately ignored here.
+    const envFlags = Object.entries(cleanEnv(sessionEnv)).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
     execFileSync(
       'tmux',
       [
+        ...serverFlags(),
         'new-session',
         '-d',
         '-s',
@@ -142,30 +168,56 @@ export const tmuxDriver: SessionBackendDriver = {
     return toBackendSession(name, client);
   },
 
-  reattach(backendSessionId) {
+  reattach(backendSessionId, cols, rows) {
     try {
-      execFileSync('tmux', ['has-session', '-t', backendSessionId], { timeout: 5000, env: CLIENT_ENV });
+      execFileSync('tmux', [...serverFlags(), 'has-session', '-t', backendSessionId], {
+        timeout: 5000,
+        env: CLIENT_ENV,
+      });
     } catch {
       return null; // session's gone — ended, machine rebooted, whatever
     }
-    const client = attachClient(backendSessionId, 80, 24);
+    // Real cols/rows come from the persisted entry; the manager falls back to
+    // 80x24 only for pre-existing entries saved before size was tracked.
+    const client = attachClient(backendSessionId, cols, rows);
     return toBackendSession(backendSessionId, client);
   },
 
   async captureScrollback(backendSessionId) {
     try {
+      // `-J` joins wrapped lines and preserves trailing spaces so the seeded
+      // scrollback matches what was actually on screen (research §3.5).
       return await run([
         'capture-pane',
         '-t',
         backendSessionId,
         '-p',
         '-e',
+        '-J',
         '-S',
         String(-CAPTURE_LINES),
       ]);
     } catch {
       return ''; // best-effort — never load-bearing, see the interface doc
     }
+  },
+
+  killSession(backendSessionId) {
+    try {
+      execFileSync('tmux', [...serverFlags(), 'kill-session', '-t', backendSessionId], {
+        timeout: 5000,
+        env: CLIENT_ENV,
+      });
+    } catch {
+      // already gone / server not running — nothing to clean up
+    }
+  },
+
+  externalAttachCommand(backendSessionId) {
+    // What a user types in a plain terminal to attach the same live session.
+    // No `-f` — the private server already exists by the time this is shown,
+    // so its config is loaded; `-L` alone selects the right socket.
+    return `tmux -L ${TMUX_SOCKET_NAME} attach -t ${backendSessionId}`;
   },
 };
 
@@ -181,21 +233,30 @@ export const tmuxDriver: SessionBackendDriver = {
  * name, an ancient or crippled build missing `new-session`, ...). Picking
  * this driver on a false positive is worse than falling back to `pty`: every
  * session creation would fail outright instead of just missing out on
- * surviving a restart. */
+ * surviving a restart.
+ *
+ * The probe also gates the tmux **version floor of 3.2**: `new-session -e`
+ * (per-session env) landed in 3.2, and the whole driver depends on it (spawn
+ * passes the session's env via `-e`, research §3.1). Exercising `-e
+ * MOIDE_PROBE=1` here makes a 3.0/3.1 tmux fail detect and fall back to pty,
+ * instead of passing detect and then failing every real spawn. Runs against
+ * the same private server (`serverFlags()`), which also validates our config
+ * file loads. */
 export async function detectTmux(): Promise<boolean> {
   if (process.platform === 'win32') return false;
   const probeName = sessionName(`probe-${randomUUID()}`);
   try {
     await execFileP(
       'tmux',
-      ['new-session', '-d', '-s', probeName, '-x', '80', '-y', '24', 'true'],
+      [...serverFlags(), 'new-session', '-d', '-s', probeName, '-x', '80', '-y', '24', '-e', 'MOIDE_PROBE=1', 'true'],
       { timeout: 5000, env: CLIENT_ENV },
     );
   } catch {
     return false;
   }
-  await execFileP('tmux', ['kill-session', '-t', probeName], { timeout: 5000, env: CLIENT_ENV }).catch(
-    () => {},
-  );
+  await execFileP('tmux', [...serverFlags(), 'kill-session', '-t', probeName], {
+    timeout: 5000,
+    env: CLIENT_ENV,
+  }).catch(() => {});
   return true;
 }

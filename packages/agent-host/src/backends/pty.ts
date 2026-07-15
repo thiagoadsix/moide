@@ -11,13 +11,18 @@ export const ptyDriver: SessionBackendDriver = {
   id: 'pty',
   caps: { survivesDaemonRestart: false, externalAttach: false },
 
-  spawn({ command, args, cwd, env, cols, rows }) {
+  spawn({ command, args, cwd, env, sessionEnv, cols, rows }) {
     const proc = pty.spawn(command, args, {
       name: 'xterm-256color',
       cols,
       rows,
       cwd,
-      env,
+      // The base env carries the parent process env; `sessionEnv` is the
+      // per-session allow-list delta (adapter env + `MOIDE_*` vars). Merging
+      // both here keeps the `pty` session's effective env byte-for-byte what
+      // it was before `sessionEnv` was split out (the `tmux` driver instead
+      // passes only the delta via `-e`).
+      env: { ...env, ...sessionEnv },
     });
 
     return {

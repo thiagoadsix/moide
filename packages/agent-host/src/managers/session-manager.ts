@@ -10,6 +10,7 @@ import {
   readJsonFile,
   sessionUsageFilePath,
   sessionsFilePath,
+  tmuxExitStatusFilePath,
   writeJsonFile,
 } from '../lib/config.js';
 import { createTitleWatcher } from '../watchers/title-watcher.js';
@@ -31,6 +32,11 @@ interface ManagedSession {
   subscribers: Set<Subscriber>;
   disposers: Array<() => void>;
   exitWaiters: Set<() => void>;
+  /** Last-known terminal geometry, tracked so a persisted session reattaches
+   * at the right size after a daemon restart instead of flashing 80x24 until
+   * the next resize. Updated on every attach/resize. */
+  cols: number;
+  rows: number;
 }
 
 /** What actually survives a daemon restart — mirrors
@@ -50,6 +56,11 @@ interface PersistedSession {
   backend: SessionInfo['backend'];
   backendSessionId: string;
   createdAt: number;
+  /** Last-known geometry so `reconcile()` reattaches at the right size.
+   * Optional: entries written before size was tracked lack it and fall back
+   * to 80x24 in `reconcile()`. */
+  cols?: number;
+  rows?: number;
 }
 
 export class SessionError extends Error {
@@ -119,17 +130,23 @@ export class SessionManager {
     // Injected for every session regardless of adapter (generic); an adapter
     // with no usage mechanism simply never writes the file.
     const statusDir = ensureSessionUsageDir();
-    const env = buildEnv({
+    // The per-session allow-list delta (adapter env + injected `MOIDE_*` vars),
+    // kept separate from the full base env: the tmux driver passes *only* this
+    // via `-e` (never the whole parent env, which would be world-readable via
+    // `tmux show-environment`), while the pty driver merges it into the base —
+    // so the resulting pty env is byte-for-byte what it was before the split.
+    const sessionEnv: Record<string, string> = {
       ...spec.env,
       MOIDE_SESSION_ID: id,
       MOIDE_STATUS_DIR: statusDir,
-    });
+    };
 
     const session = this.driver.spawn({
       command: spec.command,
       args: spec.args,
       cwd,
-      env,
+      env: buildEnv(),
+      sessionEnv,
       cols: opts.cols,
       rows: opts.rows,
     });
@@ -146,8 +163,12 @@ export class SessionManager {
       createdAt: Date.now(),
     };
 
-    this.register(id, info, session);
-    return info;
+    this.register(id, info, session, '', opts.cols, opts.rows);
+    // Return the *registered* info, not the local one: `register` enriches it
+    // with `attachCommand` (tmux). Returning `info` here would ship a
+    // `session.created` without it, so the UI's attach affordance wouldn't
+    // appear until the next `session.list` (reconnect). See `register`.
+    return this.mustGet(id).info;
   }
 
   /** Feeds an adapter-native usage snapshot (raw parsed JSON from the session's
@@ -190,7 +211,11 @@ export class SessionManager {
       command: opts.command,
       args: opts.args,
       cwd: opts.cwd,
-      env: buildEnv(opts.env),
+      env: buildEnv(),
+      // Same split as `create()`: the caller's extra vars are the per-session
+      // allow-list (tmux `-e`), merged into the base env for pty — so a pty
+      // setup script's env is unchanged.
+      sessionEnv: opts.env ?? {},
       cols: opts.cols,
       rows: opts.rows,
     });
@@ -208,7 +233,7 @@ export class SessionManager {
       createdAt: Date.now(),
     };
 
-    this.register(id, info, session);
+    this.register(id, info, session, '', opts.cols, opts.rows);
 
     const managed = this.sessions.get(id)!;
     const exited = new Promise<number | null>((resolve) => {
@@ -231,11 +256,38 @@ export class SessionManager {
    * reattached is dropped, not fatal to daemon startup. */
   async reconcile(): Promise<void> {
     const persisted = readJsonFile<PersistedSession[]>(sessionsFilePath(), []);
+    // Sweep orphan `<name>.exit` files not tied to any persisted session before
+    // touching anything — most notably the `detectTmux` probe's own pane-died
+    // file (written during detect, before the exit-watcher is even up), plus
+    // strays from a prior daemon whose session is long gone. Persisted names are
+    // kept, so a session that died-while-down still gets processed by the loop
+    // below. Only the tmux backend uses this dir.
+    if (this.driver.caps.survivesDaemonRestart) {
+      this.sweepOrphanExitFiles(new Set(persisted.map((e) => e.backendSessionId)));
+    }
     if (persisted.length === 0) return;
 
     let reattached = 0;
+    let exited = 0;
     for (const entry of persisted) {
-      const session = this.driver.reattach?.(entry.backendSessionId) ?? null;
+      // A leftover `<name>.exit` means the command died while the daemon was
+      // down (the `pane-died` hook recorded its real code): reconcile it as
+      // exited-with-code and clean up the dead pane, rather than reattaching a
+      // live client to a corpse. Checked BEFORE reattach on purpose.
+      const leftoverCode = this.readLeftoverExit(entry.backendSessionId);
+      if (leftoverCode !== undefined) {
+        this.registerExited(entry, leftoverCode);
+        this.driver.killSession?.(entry.backendSessionId);
+        fs.rm(tmuxExitStatusFilePath(entry.backendSessionId), { force: true }, () => {});
+        exited++;
+        continue;
+      }
+
+      // Real geometry from the persisted entry; 80x24 only for old entries
+      // saved before size was tracked.
+      const cols = entry.cols ?? 80;
+      const rows = entry.rows ?? 24;
+      const session = this.driver.reattach?.(entry.backendSessionId, cols, rows) ?? null;
       if (!session) continue;
       const info: SessionInfo = {
         id: entry.id,
@@ -249,16 +301,78 @@ export class SessionManager {
         createdAt: entry.createdAt,
       };
       const scrollback = (await this.driver.captureScrollback?.(entry.backendSessionId)) ?? '';
-      this.register(entry.id, info, session, scrollback);
+      this.register(entry.id, info, session, scrollback, cols, rows);
       reattached++;
     }
-    const dropped = persisted.length - reattached;
+    const dropped = persisted.length - reattached - exited;
     console.log(
-      `[session-manager] reconcile: ${reattached} session(s) reattached, ${dropped} dropped (no longer alive)`,
+      `[session-manager] reconcile: ${reattached} reattached, ${exited} exited-while-down, ${dropped} dropped (no longer alive)`,
     );
-    // Prunes dropped entries from disk immediately, rather than waiting for
-    // the next unrelated mutation to happen to overwrite the file.
+    // Prunes dropped/exited entries from disk immediately, rather than waiting
+    // for the next unrelated mutation to happen to overwrite the file.
     this.persist();
+  }
+
+  /** Deletes `<name>.exit` files in the exit-status dir whose tmux session name
+   * isn't among `keep` — orphans from the detect probe or a prior daemon whose
+   * session no longer exists. Best-effort; a missing dir is a no-op. */
+  private sweepOrphanExitFiles(keep: Set<string>): void {
+    const dir = path.dirname(tmuxExitStatusFilePath('_'));
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      return; // dir absent (nothing recorded yet) — nothing to sweep
+    }
+    for (const file of entries) {
+      if (!file.endsWith('.exit')) continue;
+      if (keep.has(file.slice(0, -'.exit'.length))) continue;
+      fs.rm(path.join(dir, file), { force: true }, () => {});
+    }
+  }
+
+  /** Reads a leftover tmux exit file left by the `pane-died` hook. Returns the
+   * parsed exit code, `null` if the file exists but is empty/malformed (exited,
+   * code unknown), or `undefined` if there's no file (the session is still
+   * alive and should be reattached). */
+  private readLeftoverExit(backendSessionName: string): number | null | undefined {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(tmuxExitStatusFilePath(backendSessionName), 'utf8');
+    } catch {
+      return undefined; // no leftover — session is (or was) alive
+    }
+    const parsed = Number.parseInt(raw.trim(), 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  /** Adds a session that died while the daemon was down straight to the map in
+   * its terminal `exited` state — no `BackendSession`, no watchers, nothing to
+   * dispose. The server isn't up yet during `reconcile()`, so the first
+   * `hello` carries it; the user sees `exited (code)` and can remove it. */
+  private registerExited(entry: PersistedSession, exitCode: number | null): void {
+    const info: SessionInfo = {
+      id: entry.id,
+      title: entry.title,
+      adapterId: entry.adapterId,
+      cwd: entry.cwd,
+      command: entry.command,
+      backend: this.driver.id,
+      status: 'exited',
+      exitCode,
+      createdAt: entry.createdAt,
+    };
+    this.sessions.set(entry.id, {
+      info,
+      session: null,
+      buffer: [],
+      bufferChars: 0,
+      subscribers: new Set(),
+      disposers: [],
+      exitWaiters: new Set(),
+      cols: entry.cols ?? 80,
+      rows: entry.rows ?? 24,
+    });
   }
 
   /** Wires a freshly spawned or reattached `BackendSession` into a tracked
@@ -266,15 +380,30 @@ export class SessionManager {
    * output/exit/title-watcher plumbing only exists once. `initialBuffer`
    * seeds replay-on-attach scrollback for a reattached session (empty for a
    * brand new one — there's nothing to seed). */
-  private register(id: string, info: SessionInfo, session: BackendSession, initialBuffer = ''): void {
+  private register(
+    id: string,
+    info: SessionInfo,
+    session: BackendSession,
+    initialBuffer = '',
+    cols = 80,
+    rows = 24,
+  ): void {
+    // Fill `attachCommand` for any backend that supports external attach (tmux
+    // exposes `externalAttachCommand`; pty doesn't, so it stays undefined) —
+    // the manager stays backend-agnostic by going through the driver method.
+    const attachCommand = session.backendSessionId
+      ? this.driver.externalAttachCommand?.(session.backendSessionId)
+      : undefined;
     const managed: ManagedSession = {
-      info,
+      info: attachCommand ? { ...info, attachCommand } : info,
       session,
       buffer: initialBuffer ? [initialBuffer] : [],
       bufferChars: initialBuffer.length,
       subscribers: new Set(),
       disposers: [],
       exitWaiters: new Set(),
+      cols,
+      rows,
     };
     this.sessions.set(id, managed);
 
@@ -307,22 +436,57 @@ export class SessionManager {
       }),
     );
 
-    managed.disposers.push(
-      session.onExit((exitCode) => {
-        managed.info = { ...managed.info, status: 'exited', exitCode };
-        managed.session = null;
-        for (const dispose of managed.disposers.splice(0)) dispose();
-        for (const sub of managed.subscribers) {
-          sub({ type: 'session.exit', sessionId: id, exitCode });
-        }
-        this.persist();
-        this.broadcastAll({ type: 'session.updated', session: managed.info });
-        for (const resolve of managed.exitWaiters.values()) resolve();
-        managed.exitWaiters.clear();
-      }),
-    );
+    // The attach client's own exit is now only a *fallback* liveness signal
+    // (e.g. the session was killed out from under us, or the tmux server died):
+    // under `remain-on-exit on` the client doesn't even exit when the program
+    // does — the real code arrives via the `pane-died` hook → `applyBackendExit`
+    // instead. `finalizeExit` is record-once, so whichever fires first wins and
+    // the other is a no-op (tolerating the kill-session ↔ hook race).
+    managed.disposers.push(session.onExit((exitCode) => this.finalizeExit(id, exitCode)));
 
     this.persist();
+  }
+
+  /** Transitions a session to its terminal `exited` state exactly once —
+   * shared by the attach-client `onExit` fallback and `applyBackendExit`, so
+   * whichever observes the exit first records it and the second is a no-op.
+   * Disposes watchers, notifies subscribers/waiters, persists and broadcasts. */
+  private finalizeExit(id: string, exitCode: number | null): void {
+    const managed = this.sessions.get(id);
+    if (!managed || managed.info.status === 'exited') return; // record-once
+    managed.info = { ...managed.info, status: 'exited', exitCode };
+    managed.session = null;
+    for (const dispose of managed.disposers.splice(0)) dispose();
+    for (const sub of managed.subscribers) {
+      sub({ type: 'session.exit', sessionId: id, exitCode });
+    }
+    this.persist();
+    this.broadcastAll({ type: 'session.updated', session: managed.info });
+    for (const resolve of managed.exitWaiters.values()) resolve();
+    managed.exitWaiters.clear();
+  }
+
+  /** Records a tmux-backed session's *real* exit code, sourced from the
+   * `pane-died` hook via the exit-watcher (keyed by tmux session name, not the
+   * moIDE session id). Record-once via `finalizeExit`; then kills the session
+   * so the dead-but-lingering pane (`remain-on-exit on`) is reaped, and unlinks
+   * the exit file. Safe against the kill-session ↔ hook race and orphan files:
+   * an unknown or already-exited name just clears the file and returns. */
+  applyBackendExit(backendSessionName: string, code: number | null): void {
+    // Always clear the file so the exit-status dir can't accumulate, even for
+    // an orphan (session already removed) or an already-recorded exit.
+    fs.rm(tmuxExitStatusFilePath(backendSessionName), { force: true }, () => {});
+    const entry = [...this.sessions.entries()].find(
+      ([, m]) => m.session?.backendSessionId === backendSessionName,
+    );
+    if (!entry) return;
+    const [id, managed] = entry;
+    if (managed.info.status === 'exited') return; // record-once
+    const backend = managed.session; // capture before finalizeExit nulls it
+    this.finalizeExit(id, code);
+    // Reap the dead pane now that the real code is recorded. The attach
+    // client's onExit then fires and is a no-op (already exited above).
+    backend?.kill();
   }
 
   /** Inscreve um cliente na sessão e retorna o scrollback acumulado. */
@@ -330,6 +494,8 @@ export class SessionManager {
     const managed = this.mustGet(sessionId);
     managed.subscribers.add(subscriber);
     if (managed.session && managed.info.status === 'running') {
+      managed.cols = cols;
+      managed.rows = rows;
       managed.session.resize(cols, rows);
     }
     return managed.buffer.join('');
@@ -379,7 +545,13 @@ export class SessionManager {
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
-    this.sessions.get(sessionId)?.session?.resize(cols, rows);
+    const managed = this.sessions.get(sessionId);
+    if (!managed) return;
+    // Track geometry even if there's no live backend to resize, so the last
+    // size persists for a future reattach.
+    managed.cols = cols;
+    managed.rows = rows;
+    managed.session?.resize(cols, rows);
   }
 
   /** Sets `title` directly — no PTY involved, so nothing here can race the
@@ -477,7 +649,8 @@ export class SessionManager {
   private persist(): void {
     if (!this.driver.caps.survivesDaemonRestart) return;
     const entries: PersistedSession[] = [];
-    for (const { info, session } of this.sessions.values()) {
+    for (const managed of this.sessions.values()) {
+      const { info, session } = managed;
       if (info.status !== 'running' || !session?.backendSessionId) continue;
       entries.push({
         id: info.id,
@@ -488,6 +661,8 @@ export class SessionManager {
         backend: info.backend,
         backendSessionId: session.backendSessionId,
         createdAt: info.createdAt,
+        cols: managed.cols,
+        rows: managed.rows,
       });
     }
     writeJsonFile(sessionsFilePath(), entries);

@@ -51,6 +51,13 @@ export const SessionInfoSchema = z.object({
    * selected in `AppSettings.contextIndicator.fields`. `undefined` until the
    * agent first reports usage (or when capture is disabled). */
   usage: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+  /** Shell command to attach this session from an external terminal — filled
+   * only by backends whose `caps.externalAttach` is true (tmux); `undefined`
+   * for pty sessions, which have nothing to attach to. Backend-generic, same
+   * contract style as `usage`: the UI shows an attach affordance only when a
+   * value is present. Composed daemon-side from the driver's socket +
+   * `backendSessionId` (see `SessionBackendDriver.externalAttachCommand`). */
+  attachCommand: z.string().optional(),
 });
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
@@ -267,6 +274,13 @@ export const AppSettingsSchema = z.object({
     enabled: false,
     fields: DEFAULT_CONTEXT_INDICATOR_FIELDS,
   }),
+  /** Which session backend the daemon uses at startup — `'auto'` (the default)
+   * keeps today's behavior of detecting tmux and using it when available,
+   * falling back to pty; `'pty'` skips tmux detection entirely so a user with
+   * tmux installed can still opt out. Read only at daemon boot; changing it
+   * never migrates existing sessions (Settings shows a "restart required"
+   * hint). `.default('auto')` keeps older `settings.json` parseable. */
+  backendPreference: z.enum(['auto', 'pty']).default('auto'),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 

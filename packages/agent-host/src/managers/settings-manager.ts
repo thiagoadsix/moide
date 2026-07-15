@@ -15,6 +15,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   setupTrust: {},
   onboarding: { completedTours: {} },
   contextIndicator: { enabled: false, fields: DEFAULT_CONTEXT_INDICATOR_FIELDS },
+  // 'auto' = detect tmux at boot (Unix) and use it when available; 'pty' opts
+  // out entirely. Mirrors the schema default so a settings.json written before
+  // this field still parses to the same effective value.
+  backendPreference: 'auto',
 };
 
 /**

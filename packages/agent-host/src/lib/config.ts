@@ -10,13 +10,23 @@ import { APP_DIR_NAME, DAEMON_INFO_FILE, type DaemonInfo } from '@moide/protocol
  *   - macOS  : ~/Library/Application Support
  *   - Windows: %APPDATA% (Roaming)
  */
+/** The instance's directory/name token: `MOIDE_DIR_NAME` when a git-worktree
+ * dev instance isolated itself (scripts/dev-instance.sh), else the base app
+ * name. Sole source of the config-dir leaf *and* the tmux socket name, so both
+ * always agree per instance. Read live (not cached) so it mirrors
+ * `configDir()`'s own resolution — the var is set once at process start, but
+ * keeping the two in lockstep avoids a subtle dev/prod mismatch. */
+function instanceDirName(): string {
+  return process.env.MOIDE_DIR_NAME?.trim() || APP_DIR_NAME;
+}
+
 export function configDir(): string {
   const home = os.homedir();
   // `MOIDE_DIR_NAME` isolates a git-worktree dev instance into its own config
   // dir (own daemon.json + state) so several instances coexist. Set by
   // scripts/dev-instance.sh; the Rust side (daemon_info) honors the same var
   // so both agree on where daemon.json lives. Empty -> the base app name.
-  const dirName = process.env.MOIDE_DIR_NAME?.trim() || APP_DIR_NAME;
+  const dirName = instanceDirName();
   if (process.platform === 'win32') {
     return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), dirName);
   }
@@ -101,4 +111,96 @@ export function readJsonFile<T>(filePath: string, fallback: T): T {
 export function writeJsonFile(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+}
+
+// ── tmux private server (fase 2) ───────────────────────────────────────────
+
+/** Name of the *private* tmux socket the daemon runs its own server on
+ * (`tmux -L <name> ...`). Per-instance (dev = `moide-dev`, prod = `moide`) so
+ * two daemons never share a server, and distinct from anything the user's
+ * personal tmux uses — the private server lives under
+ * `$TMUX_TMPDIR/tmux-<uid>/<name>` and never touches `~/.tmux.conf` or the
+ * default socket. */
+export const TMUX_SOCKET_NAME = instanceDirName();
+
+const TMUX_CONFIG_FILE = 'tmux.conf';
+const TMUX_EXIT_STATUS_DIR = 'exit-status';
+
+/** Path to the daemon-owned tmux config, passed via `-f` on every invocation
+ * (only the server-spawning call actually consumes it; harmless afterwards). */
+export function tmuxConfigPath(): string {
+  return path.join(configDir(), TMUX_CONFIG_FILE);
+}
+
+/** Directory where the `pane-died` hook drops one `<session_name>.exit` file
+ * holding the dead pane's real exit code — watched by the exit-watcher, same
+ * fs-based, poll-free shape as the usage dir. Ensures it exists (the hook's
+ * `run-shell` redirect would fail if the parent were missing) and returns it. */
+export function ensureTmuxExitStatusDir(): string {
+  const dir = path.join(configDir(), TMUX_EXIT_STATUS_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function tmuxExitStatusFilePath(sessionName: string): string {
+  return path.join(configDir(), TMUX_EXIT_STATUS_DIR, `${sessionName}.exit`);
+}
+
+/**
+ * Writes the daemon-owned `tmux.conf` idempotently at boot (like
+ * `writeDaemonInfo`), the config referenced by `-f` on every `tmux -L` call.
+ * Running a private server with our own config (rather than `-f /dev/null`)
+ * lets us fix, in one place, everything that would otherwise break terminal
+ * embedding under a user's arbitrary `~/.tmux.conf` (research §3.2):
+ *
+ *  - `status off`        — no tmux status bar stealing a row inside our panes.
+ *  - `prefix/prefix2 None` — free `Ctrl+B` so it reaches the agent (Claude
+ *                          Code binds it for background tasks); tmux command
+ *                          mode is unnecessary here, we drive it via the CLI.
+ *  - `escape-time 10`    — default is 500ms before tmux 3.5; a long delay
+ *                          makes the agent's own ESC-based keys feel laggy.
+ *  - `history-limit 50000` — default 2000 (~10s of agent output); the
+ *                          `capture-pane` reattach seed needs more depth.
+ *  - `set-titles on` + `set-titles-string "#{pane_title}"` — REQUIRED: tmux
+ *                          only re-emits an OSC title to the attached client
+ *                          when this is on (default off), otherwise the
+ *                          title-watcher goes silent under tmux.
+ *  - `allow-passthrough on` — OSC passthrough (default off since 3.3), so an
+ *                          app's escape sequences reach the client.
+ *  - `remain-on-exit on` + the `pane-died` hook — the pane survives the
+ *                          program's exit long enough for the hook to record
+ *                          its *real* exit code (tmux doesn't propagate it to
+ *                          the attach client); the daemon then `kill-session`s.
+ *                          ⚠ These two ship together: `remain-on-exit` without
+ *                          the hook would leave the attach client hanging and
+ *                          the session forever "running".
+ *
+ * The `pane-died` hook bakes in the absolute exit-status dir. It is wrapped in
+ * single quotes so tmux stores the `#{...}` formats literally and expands them
+ * only when the hook fires (double quotes would expand them at parse time,
+ * when no pane exists); the shell redirect target is double-quoted so an
+ * exit-status path containing spaces (macOS: `.../Application Support/...`)
+ * survives word-splitting.
+ */
+export function ensureTmuxConfig(): string {
+  const dir = configDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const exitDir = ensureTmuxExitStatusDir();
+  const hook = `set-hook -g pane-died 'run-shell "echo #{pane_dead_status} > \\"${exitDir}/#{session_name}.exit\\""'`;
+  const conf =
+    [
+      'set -g status off',
+      'set -g prefix None',
+      'set -g prefix2 None',
+      'set -s escape-time 10',
+      'set -g history-limit 50000',
+      'set -g set-titles on',
+      'set -g set-titles-string "#{pane_title}"',
+      'set -g allow-passthrough on',
+      'set -g remain-on-exit on',
+      hook,
+    ].join('\n') + '\n';
+  const file = tmuxConfigPath();
+  fs.writeFileSync(file, conf);
+  return file;
 }
