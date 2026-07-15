@@ -70,6 +70,11 @@ const THEME_OPTIONS: { value: ThemePreference; icon: typeof Monitor }[] = [
  * Sidebar footer switcher (EN / PT) rather than spelling the language out. */
 const LOCALE_LABELS: Record<Locale, string> = { en: 'EN', 'pt-BR': 'PT' };
 
+/** Session-backend preference options for the segmented control. `auto` lets
+ * the daemon detect tmux (falling back to pty); `pty` forces the portable pty
+ * backend. Only read at daemon boot — the UI copy states a restart is needed. */
+const BACKEND_PREFERENCE_OPTIONS: AppSettings['backendPreference'][] = ['auto', 'pty'];
+
 /** Minutes between auto-sync sweeps — `null` disables it. Order matters:
  * least to most frequent, matching the segmented control's left-to-right
  * reading. */
@@ -242,6 +247,29 @@ export function SettingsPanel({
                       checked={cursorBlink}
                       onCheckedChange={(checked) => setCursorBlink(checked === true)}
                     />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="min-w-0">
+                      <span className={rowLabelClass}>{t('settings.backend.label')}</span>
+                      <span className={rowHintClass}>{t('settings.backend.hint')}</span>
+                    </div>
+                    <div className={segmentedGroupClass}>
+                      {BACKEND_PREFERENCE_OPTIONS.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={value === settings.backendPreference}
+                          className={cn(
+                            segmentedButtonClass,
+                            value === settings.backendPreference && 'bg-card text-foreground shadow-sm',
+                          )}
+                          onClick={() => onUpdateSettings({ backendPreference: value })}
+                        >
+                          {t(`settings.backend.option.${value}`)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <WorktreeSetupSection

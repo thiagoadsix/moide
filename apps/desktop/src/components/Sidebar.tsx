@@ -85,6 +85,7 @@ import { FolderPlusIcon, type FolderPlusIconHandle } from './ui/icons/folder-plu
 import { FolderOpenIcon, type FolderOpenIconHandle } from './ui/icons/folder-open';
 import { RefreshCwIcon, type RefreshCwIconHandle } from './ui/icons/refresh-cw';
 import { XIcon, type XIconHandle } from './ui/icons/x';
+import { CopyIcon, type CopyIconHandle } from './ui/icons/copy';
 import { Lamp } from './Lamp';
 import { SettingsPanel } from './SettingsPanel';
 import { generateRandomName } from '../lib/random-name';
@@ -474,6 +475,11 @@ export function Sidebar(props: Props) {
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const renameInputRef = useRef<HTMLInputElement>(null);
+  /** Session id whose external attach command was just copied — flips the
+   * copy button's tooltip to a "copied" confirmation for a beat, then clears
+   * itself. Only ever set for tmux-backed sessions (`attachCommand` present). */
+  const [copiedAttachId, setCopiedAttachId] = useState<string | null>(null);
+  const copiedAttachTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Purely cosmetic (dims the row being dragged) — the drop itself is
    * handled by the target pane reading `dataTransfer`, not this state. */
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
@@ -534,6 +540,24 @@ export function Sidebar(props: Props) {
   useEffect(() => {
     if (renamingSessionId) renameInputRef.current?.focus();
   }, [renamingSessionId]);
+
+  useEffect(
+    () => () => {
+      if (copiedAttachTimer.current) clearTimeout(copiedAttachTimer.current);
+    },
+    [],
+  );
+
+  /** Copies a tmux-backed session's external attach command verbatim (private
+   * socket included) so the user can reattach from a real terminal. Only
+   * reachable for sessions whose backend fills `attachCommand`. */
+  const copyAttachCommand = (session: SessionInfo) => {
+    if (!session.attachCommand) return;
+    void navigator.clipboard.writeText(session.attachCommand);
+    setCopiedAttachId(session.id);
+    if (copiedAttachTimer.current) clearTimeout(copiedAttachTimer.current);
+    copiedAttachTimer.current = setTimeout(() => setCopiedAttachId(null), 1500);
+  };
 
   const toggleSetMember = (set: Set<string>, id: string): Set<string> => {
     const next = new Set(set);
@@ -979,6 +1003,7 @@ export function Sidebar(props: Props) {
                 // Plain closure var, not `useRef` — runs per session inside
                 // a loop, so a hook here would break the rules of hooks.
                 let removeSessionIconHandle: XIconHandle | null = null;
+                let copyAttachIconHandle: CopyIconHandle | null = null;
                 const sessionSelected = selectedId === session.id;
                 // Split panes can put more than one session on screen at
                 // once — every session sharing screen space right now gets
@@ -1054,6 +1079,27 @@ export function Sidebar(props: Props) {
                         >
                           {adapterTag(props.adapters, session.adapterId)}
                         </span>
+                      ) : null}
+                      {!isRenaming && session.attachCommand ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className={rowXClass(sessionSelected)}
+                          title={
+                            copiedAttachId === session.id
+                              ? t('session.action.copyAttach.copied')
+                              : t('session.action.copyAttach')
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            copyAttachCommand(session);
+                          }}
+                          onMouseEnter={() => copyAttachIconHandle?.startAnimation()}
+                          onMouseLeave={() => copyAttachIconHandle?.stopAnimation()}
+                        >
+                          <CopyIcon ref={(handle) => { copyAttachIconHandle = handle; }} size={12} />
+                        </Button>
                       ) : null}
                       {!isRenaming && canRename ? (
                         <Button

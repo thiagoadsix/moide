@@ -118,6 +118,7 @@ export default function App() {
     setupTrust: {},
     onboarding: { completedTours: {} },
     contextIndicator: { enabled: false, fields: DEFAULT_CONTEXT_INDICATOR_FIELDS },
+    backendPreference: 'auto',
   });
   /** Tour completions applied locally, kept so a completion that never reached
    * the daemon (socket down at the time) can be re-sent on the next `hello`
