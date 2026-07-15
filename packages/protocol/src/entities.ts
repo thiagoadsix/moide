@@ -139,6 +139,64 @@ export const WorkspaceInfoSchema = z.object({
 });
 export type WorkspaceInfo = z.infer<typeof WorkspaceInfoSchema>;
 
+/** The fan-out topology roles — the only topology in etapa 1. Exactly one
+ * `lead` per team (enforced in the wizard AND daemon-side); `worker`/`reviewer`
+ * are optional in any count (a lead-only team is valid). */
+export const TeamRoleSchema = z.enum(['lead', 'worker', 'reviewer']);
+export type TeamRole = z.infer<typeof TeamRoleSchema>;
+
+/**
+ * One team member. A member IS a session with team metadata — `sessionId`
+ * points at the `SessionInfo` it runs as, so attach/replay/watchers all flow
+ * through the existing session pipeline; nothing here duplicates session
+ * state (status, exit code, usage… live on the session).
+ */
+export const TeamMemberInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: TeamRoleSchema,
+  /** The moIDE session this member runs as — the join key into the normal
+   * session list; everything live about the member is read from there. */
+  sessionId: z.string(),
+  /** The front/task text delivered as the member's first message after spawn
+   * (best-effort, see TEAM-04) — `undefined` when the wizard left it blank. */
+  front: z.string().optional(),
+  /** The role template rendered at spawn time, persisted VERBATIM: a
+   * respawn-after-reconcile reuses this exact text, never a re-render from
+   * current defaults (TEAM-08 AC2) — otherwise editing the global templates
+   * would silently rewrite a running team's standing instructions. */
+  renderedInstruction: z.string(),
+  /** Partial-failure marker (spec P1 AC6): when one member fails to spawn
+   * mid-creation, already-spawned members stay `running` and the failed one
+   * is recorded as `failed-to-start` — no silent partial state. */
+  spawnStatus: z.enum(['running', 'failed-to-start']),
+});
+export type TeamMemberInfo = z.infer<typeof TeamMemberInfoSchema>;
+
+/**
+ * A team — a daemon-level grouping of member sessions, never a tmux
+ * construct. All members share ONE workspace worktree (`workspaceId` is that
+ * anchor) on branch `branch` off `baseBranch`, so the single-worktree
+ * protocol (workers never commit, lead serializes commits) has a single
+ * ground truth on disk.
+ */
+export const TeamInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** The one shared worktree every member runs in — resolves to a
+   * `WorkspaceInfo`; the team never owns git state of its own. */
+  workspaceId: z.string(),
+  branch: z.string(),
+  baseBranch: z.string(),
+  members: z.array(TeamMemberInfoSchema),
+  /** `ended` = the tmux server died (reboot/logout) or the team has zero
+   * live members — the record is kept, never auto-deleted, so ended teams
+   * still list (worktree left intact: the user's code is sacred). */
+  status: z.enum(['active', 'ended']),
+  createdAt: z.number(),
+});
+export type TeamInfo = z.infer<typeof TeamInfoSchema>;
+
 /** A repo pinned in the sidebar's "Projects" grouping — persists
  * independently of whether it currently has any workspaces, so a repo you
  * use often stays one click away from "new workspace here" instead of
