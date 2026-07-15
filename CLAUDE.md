@@ -49,16 +49,24 @@ packages/agent-host  (Node/TS daemon, "agent-host")
                        per-session ~200KB scrollback ring buffer for replay-on-attach
     project-manager.ts / workspace-manager.ts / settings-manager.ts   persisted state
   src/watchers/        fs watchers: title-watcher (OSC terminal title) + usage-watcher
-                       (Claude statusLine context-usage capture -> SessionInfo.usage)
+                       (Claude statusLine context-usage capture -> SessionInfo.usage) +
+                       exit-watcher (tmux pane-died exit code -> SessionInfo.exitCode)
   src/lib/             infra: config.ts (OS config dir + daemon.json read/write — must mirror
-                       the Rust side's `dirs::config_dir()` exactly) + git.ts (worktree ops)
+                       the Rust side's `dirs::config_dir()` exactly; also writes the private
+                       tmux.conf) + git.ts (worktree ops)
   src/backends/         SessionBackendDriver abstraction — sessions never talk to node-pty
                        or tmux directly
     types.ts            SessionBackendDriver / BackendSession contracts
     pty.ts              current driver: @lydell/node-pty (portable, prebuilt binaries,
                        ConPTY on Windows). Sessions die with the daemon.
-    tmux.ts             Phase 2 stub (not implemented — throws). Plan: sessions survive
-                       daemon crashes and support external terminal attach on Unix/WSL.
+    tmux.ts             Unix driver (macOS/Linux/WSL-native): sessions survive daemon
+                       crash/restart + support external terminal attach. Runs a PRIVATE
+                       tmux server (own socket `-L <APP_DIR_NAME>` + own `-f` config), so
+                       the user's `~/.tmux.conf` never interferes. Needs tmux >= 3.2
+                       (`new-session -e`); auto-detected at boot (`detectTmux` probe), pty
+                       is the fallback + only option on Windows. Opt out via
+                       `AppSettings.backendPreference = 'pty'`. Survives daemon crash, NOT
+                       logout/reboot (Linux: systemd-logind `KillUserProcesses`).
 
 packages/adapters   (agent extensibility point)
   src/types.ts        AgentAdapter contract: id, label, authEnvVars, detect(), launch()

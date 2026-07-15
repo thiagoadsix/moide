@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent observability — tmux agent teams</title>
+<link rel="stylesheet" href="_base.css" />
+<style>
+  .work { flex: 1 1 auto; display: flex; min-height: 0; }
+  .stream { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line); }
+  .stream-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line-soft); }
+  .seg { display: flex; gap: 2px; background: var(--bg-inset); border: 1px solid var(--line); border-radius: 7px; padding: 2px; }
+  .seg button { font-family: var(--mono); font-size: 10.5px; color: var(--muted); background: transparent; border: 0; border-radius: 5px; padding: 3px 9px; cursor: pointer; }
+  .seg button.on { background: var(--bg-raised); color: var(--text); }
+
+  /* Timeline (what WAS done) */
+  .timeline { flex: 1 1 auto; overflow: auto; padding: 12px 14px 4px; font-family: var(--mono); font-size: 11.5px; }
+  .ev { display: grid; grid-template-columns: 52px 16px 1fr; gap: 8px; align-items: start; padding: 3px 0; }
+  .ev .ts { color: var(--faint); }
+  .ev .gut { display: flex; justify-content: center; color: var(--dim); }
+  .ev .gut b { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); margin-top: 4px; }
+  .ev.tool .gut b { background: var(--muted); }
+  .ev.edit .gut b { box-shadow: inset 0 0 0 1.5px var(--muted); background: transparent; }
+  .ev.wait .gut b { box-shadow: inset 0 0 0 1.5px var(--text); background: transparent; }
+  .ev.err .gut b { background: var(--danger); }
+  .ev .txt { color: var(--muted); }
+  .ev .txt b { color: var(--text); font-weight: 600; }
+  .ev .txt .sub { color: var(--dim); }
+  .ev.err .txt { color: var(--danger); }
+  .rail-line { position: absolute; }
+
+  /* Live tail bar */
+  .tail { border-top: 1px solid var(--line-soft); background: var(--bg-inset); padding: 8px 14px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .tail .tag { color: var(--text); }
+
+  /* State rail */
+  .rail { width: 268px; flex: none; padding: 14px; overflow: auto; background: var(--bg); display: flex; flex-direction: column; gap: 16px; }
+  .kv { display: flex; flex-direction: column; gap: 8px; }
+  .kv .r { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+  .kv .r .k { color: var(--dim); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.04em; }
+  .kv .r .v { color: var(--text); font-family: var(--mono); font-size: 11px; }
+  .card-mini { background: var(--bg-inset); border: 1px solid var(--line-soft); border-radius: 10px; padding: 11px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .diff { font-family: var(--mono); font-size: 11px; }
+  .diff .f { display: flex; justify-content: space-between; padding: 2px 0; color: var(--muted); }
+  .diff .f .p { color: var(--text); }
+  .diff .f .m { color: var(--dim); }
+
+  /* Control bar */
+  .control { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg); }
+  .control .inp { flex: 1 1 auto; background: var(--bg-inset); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="nav">
+  <a href="index.html">← overview</a>
+  <a href="0-journey.html">0 · journey</a>
+  <a href="1-cockpit.html">1 · cockpit</a>
+  <a class="cur">2 · observability</a>
+  <a href="3-orchestration.html">3 · orchestration</a>
+</div>
+<h1>Agent observability — what it did, and what it's doing now</h1>
+<p class="lede">Open one member without attaching. The <b>timeline</b> is reconstructed from the
+<code>pipe-pane</code> transcript (durable) — every tool call, edit and wait. The <b>state rail</b>
+is live from hooks + <code>display-message</code>. The <b>branch diff, filtered by this member’s owned paths,</b> is the real work product.
+Drive the agent from the control bar at the bottom.</p>
+
+<div class="app">
+  <div class="main">
+    <div class="topbar">
+      <div class="chrome-dots"><i></i><i></i><i></i></div>
+      <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 4.6L18.5 9l-3.6 3 1.1 4.8L12 14.5 7.9 16.9 9 12 5.4 9l4.7-1.4z"/></svg></span>
+      <h2>worker-1</h2>
+      <span class="tag">worker</span>
+      <span class="sub">golden-reef · claude · pid 41077</span>
+      <span class="spacer"></span>
+      <span class="st working"><span class="dot"></span>ativo</span>
+    </div>
+
+    <div class="work">
+      <!-- Stream -->
+      <div class="stream">
+        <div class="stream-head">
+          <div class="seg">
+            <button class="on">Timeline</button>
+            <button>Transcript cru</button>
+            <button>Terminal ao vivo</button>
+          </div>
+          <span class="spacer"></span>
+          <span class="klabel">pipe-pane → ~/…/moide/transcripts/worker-1.log</span>
+        </div>
+
+        <div class="timeline">
+          <div class="ev"><span class="ts">09:14:02</span><span class="gut"><b></b></span><span class="txt"><b>Iniciado</b> <span class="sub">claude --permission-mode acceptEdits · wt/golden-reef</span></span></div>
+          <div class="ev tool"><span class="ts">09:14:19</span><span class="gut"><b></b></span><span class="txt"><b>Read</b> session-manager.ts <span class="sub">(reconcile, register)</span></span></div>
+          <div class="ev tool"><span class="ts">09:15:41</span><span class="gut"><b></b></span><span class="txt"><b>Grep</b> "sweepOrphanExitFiles" <span class="sub">3 matches</span></span></div>
+          <div class="ev edit"><span class="ts">09:17:08</span><span class="gut"><b></b></span><span class="txt"><b>Edit</b> session-manager.ts <span class="sub">+18 −4 · create() retorna managed.info</span></span></div>
+          <div class="ev edit"><span class="ts">09:19:33</span><span class="gut"><b></b></span><span class="txt"><b>Edit</b> backends/types.ts <span class="sub">+3 · killSession?()</span></span></div>
+          <div class="ev tool"><span class="ts">09:21:50</span><span class="gut"><b></b></span><span class="txt"><b>Bash</b> pnpm --filter agent-host typecheck <span class="sub">running…</span></span></div>
+          <div class="ev wait"><span class="ts">09:22:11</span><span class="gut"><b></b></span><span class="txt"><b>Sinalizou</b> wait-for build <span class="sub">→ orchestrator liberado</span></span></div>
+          <div class="ev"><span class="ts">09:22:12</span><span class="gut"><b></b></span><span class="txt"><span class="sub">ocioso 41s — silêncio detectado (monitor-silence)</span></span></div>
+        </div>
+
+        <div class="tail">
+          <span class="tag">ao vivo</span>
+          <span>tsc --noEmit · 0 erros · aguardando próximo passo</span>
+          <span class="cursor" style="display:inline-block;width:6px;height:12px;background:var(--text)"></span>
+        </div>
+      </div>
+
+      <!-- State rail -->
+      <aside class="rail">
+        <div class="kv">
+          <div class="r"><span class="k">STATUS</span><span class="st working"><span class="dot"></span>ativo</span></div>
+          <div class="r"><span class="k">CONTEXTO</span><span class="v">61% · 122k/200k</span></div>
+          <div class="r"><span class="k">COMANDO</span><span class="v">node (tsc)</span></div>
+          <div class="r"><span class="k">UPTIME</span><span class="v">9m 04s</span></div>
+          <div class="r"><span class="k">PANE</span><span class="v">%7 · pid 41077</span></div>
+          <div class="r"><span class="k">ADAPTER</span><span class="v">claude-code</span></div>
+        </div>
+
+        <div class="card-mini">
+          <div class="klabel">Diff da frente · git diff -- agent-host/**</div>
+          <div class="diff">
+            <div class="f"><span>session-manager.ts</span><span><span class="p">+18</span> <span class="m">−4</span></span></div>
+            <div class="f"><span>backends/types.ts</span><span><span class="p">+3</span> <span class="m">−0</span></span></div>
+            <div class="f"><span>backends/pty.ts</span><span><span class="p">+2</span> <span class="m">−1</span></span></div>
+          </div>
+          <button class="btn ghost mono">ver diff completo →</button>
+        </div>
+
+        <div class="card-mini">
+          <div class="klabel">Coordenação</div>
+          <div class="kv">
+            <div class="r"><span class="k">wait-for</span><span class="v">build ✓ sinalizado</span></div>
+            <div class="r"><span class="k">bloqueia</span><span class="v">review-gate</span></div>
+          </div>
+        </div>
+
+        <button class="btn mono">tmux -L moide attach -t worker-1 ⧉</button>
+      </aside>
+    </div>
+
+    <!-- Control bar -->
+    <div class="control">
+      <div class="inp">Digite para enviar ao agente…  <span class="cursor" style="display:inline-block;width:6px;height:12px;background:var(--text);vertical-align:-2px"></span></div>
+      <button class="btn">Enviar</button>
+      <button class="btn ghost" title="Ctrl-C">Interromper</button>
+      <button class="btn ghost" title="respawn-pane -k">Reiniciar</button>
+      <button class="btn danger">Encerrar</button>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>Maps to</h2>
+  <ul>
+    <li><b>Timeline</b> = parsed from the durable <code>pipe-pane</code> transcript; the daemon tails it via a new watcher cloned from <b>usage/title/exit-watcher</b>. Proposal §"Observability" tier 1.</li>
+    <li><b>State rail</b> = <code>display-message -p -F '#{pane_current_command}'</code>, <code>#{pane_pid}</code>, <code>#{pane_dead_status}</code> + hooks. Context% via <code>usage-watcher</code>.</li>
+    <li><b>Frente diff</b> = one branch diff filtered by owned paths (<code>git diff -- agent-host/**</code>); worktree ops in <b>lib/git.ts</b> belong to the workspace, not the member.</li>
+    <li><b>Control bar</b> = <code>send-keys -l</code>+Enter (Enviar), <code>C-c</code> (Interromper), <code>respawn-pane -k</code> (Reiniciar), <code>attachCommand</code> (external ⧉), <code>kill-session</code>.</li>
+    <li><b>Machine decisions use state signals</b> (hooks/title/statusline), never regex on the ANSI stream — the transcript is for the human view only. Proposal §"Risks".</li>
+  </ul>
+</div>
+</body>
+</html>

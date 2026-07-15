@@ -16,8 +16,8 @@ IDE desktop multi-OS para agentes de terminal — **Claude Code primeiro**, exte
 │  SessionManager ─ ring buffer p/ replay       │
 │  SessionBackendDriver:                        │
 │    • pty  ✅ (@lydell/node-pty, ConPTY no Win)│
-│    • tmux 🔜 fase 2 (Unix/WSL: sobrevive a    │
-│      crash do daemon + attach externo)        │
+│    • tmux ✅ (Unix/WSL, tmux ≥ 3.2: sobrevive │
+│      a crash do daemon + attach externo)      │
 └─ packages/adapters ───────────────────────────┘
    claude-code (detect/launch) · shell · <seu agente aqui>
 ```
@@ -65,7 +65,7 @@ Crie um arquivo em `packages/adapters/src/` implementando `AgentAdapter` (`detec
 
 ## Roadmap
 
-- **Fase 2 — TmuxBackend**: sessões que sobrevivem a crash do daemon + attach por terminal externo (macOS/Linux/WSL). O stub com o plano está em `packages/agent-host/src/backends/tmux.ts`.
+- **Fase 2 — TmuxBackend ✅**: sessões sobrevivem a crash/restart do daemon + attach por terminal externo (macOS/Linux/WSL-nativo). Implementado em `packages/agent-host/src/backends/tmux.ts` — roda um servidor tmux **privado** (socket `-L <APP_DIR_NAME>` + config própria via `-f`), então o `~/.tmux.conf` do usuário não interfere. Requer **tmux ≥ 3.2** (`new-session -e`); no macOS o tmux não vem de fábrica (`brew install tmux`). Auto-detectado no boot; caia para `pty` (e único no Windows). Desative com `backendPreference: 'pty'` nas configurações. Sobrevive a crash do daemon, **não** a logout/reboot (no Linux, cuidado com `KillUserProcesses` do systemd-logind — use `loginctl enable-linger`).
 - **Fase 3 — BYOK + distribuição**: chave `ANTHROPIC_API_KEY` no keychain do SO (crate `keyring` via comando Tauri), tela "doctor" (checa claude/git/tmux/WSL), daemon como sidecar empacotado (atenção: node-pty é addon nativo — testar `bun build --compile`/Node SEA cedo; plano B é Node embarcado como resource), CI matrix com `tauri-action`.
 - **Depois**: modo estruturado por adapter (Agent SDK / `--output-format stream-json`), git worktrees por sessão, múltiplos painéis.
 

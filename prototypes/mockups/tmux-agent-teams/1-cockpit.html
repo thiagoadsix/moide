@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Team Cockpit — tmux agent teams</title>
+<link rel="stylesheet" href="_base.css" />
+<style>
+  .broadcast { display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: var(--bg-inset); }
+  .broadcast .inp { flex: 1 1 auto; display: flex; align-items: center; gap: 8px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  .broadcast .inp input { flex: 1; background: transparent; border: 0; color: var(--text);
+    font-family: var(--ui); font-size: 12.5px; outline: none; }
+  .broadcast .inp input::placeholder { color: var(--dim); }
+  .broadcast .to { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+
+  .roster { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px;
+    padding: 14px 16px; overflow: auto; align-content: start; }
+  .agent { background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .agent:hover { border-color: var(--muted); }
+  .agent.sel { border-color: var(--muted); box-shadow: 0 0 0 1px var(--sidebar-accent); }
+  .ahead { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+  .who .name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .who .task { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent .snap { height: 92px; }
+  .afoot { display: flex; align-items: center; gap: 10px; }
+  .afoot .meta { font-family: var(--mono); font-size: 10px; color: var(--dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .afoot .actions { display: flex; gap: 3px; margin-left: auto; opacity: 0; }
+  .agent:hover .afoot .actions { opacity: 1; }
+  .iconbtn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px;
+    border: 1px solid transparent; background: transparent; color: var(--dim); cursor: pointer; }
+  .iconbtn:hover { color: var(--text); background: var(--bg-raised); border-color: var(--line); }
+  .iconbtn.danger:hover { color: var(--danger); }
+  .iconbtn svg { width: 13px; height: 13px; }
+  .divider { height: 1px; background: var(--line-soft); margin: 2px 0; }
+</style>
+</head>
+<body>
+<div class="nav">
+  <a href="index.html">← overview</a>
+  <a href="0-journey.html">0 · journey</a>
+  <a class="cur">1 · cockpit</a>
+  <a href="2-observability.html">2 · observability</a>
+  <a href="3-orchestration.html">3 · orchestration</a>
+</div>
+<h1>Team Cockpit — one glance, whole team</h1>
+<p class="lede">A <b>Team</b> is one tmux session; each <b>member</b> is a pane running an adapter
+(Claude Code today — the adapter seam is code-level, ready for more). This is the roster view: every agent's live state, current
+task, context budget, and a <code>capture-pane</code> thumbnail — <b>without attaching to any of them</b>.
+Broadcast to all from the top. Grayscale-only; status is carried by lightness, shape and motion.</p>
+
+<div class="app">
+  <!-- Teams sidebar -->
+  <aside class="side">
+    <div class="brand"><span class="logo"></span><b>moIDE</b></div>
+    <div class="group-label klabel">Teams</div>
+    <div class="row team selected"><span class="st working"><span class="dot"></span></span><span class="title">golden-reef</span><span class="count">6</span></div>
+    <div class="row member">worker-1 · claude</div>
+    <div class="row member">worker-2 · claude</div>
+    <div class="row member">reviewer · claude</div>
+    <div class="group-label klabel">Other</div>
+    <div class="row team"><span class="st idle"><span class="dot"></span></span><span class="title">docs-sweep</span><span class="count">3</span></div>
+    <div class="row team"><span class="st done"><span class="dot"></span></span><span class="title">hotfix-4821</span><span class="count">2</span></div>
+  </aside>
+
+  <!-- Main -->
+  <div class="main">
+    <div class="topbar">
+      <div class="chrome-dots"><i></i><i></i><i></i></div>
+      <h2>golden-reef</h2>
+      <span class="sub">6 membros · tmux <code>-L moide</code> · wt/golden-reef (workspace)</span>
+      <span class="spacer"></span>
+      <button class="btn mono">tmux attach ⧉</button>
+      <button class="btn">+ agente</button>
+    </div>
+
+    <!-- Broadcast -->
+    <div class="broadcast">
+      <span class="to">TRANSMITIR →</span>
+      <div class="inp">
+        <input placeholder="Mensagem para todos os agentes ativos…  (send-keys -l + Enter)" />
+      </div>
+      <button class="btn ghost mono">selecionar alvos</button>
+      <button class="btn">Transmitir</button>
+    </div>
+
+    <!-- Roster grid -->
+    <div class="roster">
+
+      <!-- Orchestrator (lead) -->
+      <div class="agent sel">
+        <div class="ahead">
+          <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 4.6L18.5 9l-3.6 3 1.1 4.8L12 14.5 7.9 16.9 9 12 5.4 9l4.7-1.4z"/></svg></span>
+          <div class="who">
+            <span class="name">orchestrator <span class="tag lead">lead</span></span>
+            <span class="task">Dividindo o refactor do daemon em 3 frentes</span>
+          </div>
+          <span class="st working"><span class="dot"></span>ativo</span>
+        </div>
+        <div class="snap live">
+          <div class="l dim">› delegando: session-manager → worker-1</div>
+          <div class="l dim">› delegando: backends/tmux → worker-2</div>
+          <div class="l hi">✻ Aguardando worker-1 sinalizar (wait-for build)</div>
+          <div class="l">esperando handoff<span class="cursor"></span></div>
+        </div>
+        <div class="afoot">
+          <span class="ring" style="--p:38"><span>38%</span></span>
+          <span class="meta">claude · pid 40912 · 14m · main</span>
+          <span class="actions">
+            <button class="iconbtn" title="Enviar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+            <button class="iconbtn" title="Interromper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+            <button class="iconbtn danger" title="Encerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+      <!-- Worker 1 (claude) working -->
+      <div class="agent">
+        <div class="ahead">
+          <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 4.6L18.5 9l-3.6 3 1.1 4.8L12 14.5 7.9 16.9 9 12 5.4 9l4.7-1.4z"/></svg></span>
+          <div class="who">
+            <span class="name">worker-1 <span class="tag">worker</span></span>
+            <span class="task">Editando session-manager.ts — reconcile()</span>
+          </div>
+          <span class="st working"><span class="dot"></span>ativo</span>
+        </div>
+        <div class="snap live">
+          <div class="l dim">● Update(session-manager.ts)</div>
+          <div class="l">  ⎿ +18 −4</div>
+          <div class="l hi">● Running: pnpm --filter agent-host typecheck</div>
+          <div class="l dim">  tsc --noEmit<span class="cursor"></span></div>
+        </div>
+        <div class="afoot">
+          <span class="ring" style="--p:61"><span>61%</span></span>
+          <span class="meta">claude · pid 41077 · 9m · wt/golden-reef</span>
+          <span class="actions">
+            <button class="iconbtn" title="Enviar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+            <button class="iconbtn" title="Interromper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+            <button class="iconbtn danger" title="Encerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+      <!-- Worker 2 (claude) waiting for input -->
+      <div class="agent">
+        <div class="ahead">
+          <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 4.6L18.5 9l-3.6 3 1.1 4.8L12 14.5 7.9 16.9 9 12 5.4 9l4.7-1.4z"/></svg></span>
+          <div class="who">
+            <span class="name">worker-2 <span class="tag">worker</span></span>
+            <span class="task">Migrando backends/tmux.ts</span>
+          </div>
+          <span class="st waiting"><span class="dot"></span>aguardando</span>
+        </div>
+        <div class="snap live">
+          <div class="l dim">Apply patch to backends/tmux.ts?</div>
+          <div class="l hi">  [y] yes  [n] no  [a] always</div>
+          <div class="l">precisa de aprovação › <span class="cursor"></span></div>
+        </div>
+        <div class="afoot">
+          <span class="ring" style="--p:22"><span>22%</span></span>
+          <span class="meta">claude · pid 41240 · 6m · wt/golden-reef</span>
+          <span class="actions">
+            <button class="iconbtn" title="Aprovar / responder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg></button>
+            <button class="iconbtn" title="Enviar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+            <button class="iconbtn danger" title="Encerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+      <!-- Reviewer (claude) idle -->
+      <div class="agent">
+        <div class="ahead">
+          <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 4.6L18.5 9l-3.6 3 1.1 4.8L12 14.5 7.9 16.9 9 12 5.4 9l4.7-1.4z"/></svg></span>
+          <div class="who">
+            <span class="name">reviewer <span class="tag">reviewer</span></span>
+            <span class="task">Ocioso — aguardando handoff dos workers</span>
+          </div>
+          <span class="st idle"><span class="dot"></span>ocioso</span>
+        </div>
+        <div class="snap">
+          <div class="l dim">claude › pronto para revisar</div>
+          <div class="l dim">bloqueado em wait-for: review-gate</div>
+          <div class="l faint">—</div>
+        </div>
+        <div class="afoot">
+          <span class="ring" style="--p:8"><span>8%</span></span>
+          <span class="meta">claude · pid 41388 · 6m · main</span>
+          <span class="actions">
+            <button class="iconbtn" title="Enviar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+            <button class="iconbtn danger" title="Encerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+      <!-- Shell — exited 0 -->
+      <div class="agent">
+        <div class="ahead">
+          <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></span>
+          <div class="who">
+            <span class="name">build <span class="tag">shell</span></span>
+            <span class="task">pnpm build — concluído</span>
+          </div>
+          <span class="st done"><span class="dot"></span>saiu · 0</span>
+        </div>
+        <div class="snap">
+          <div class="l dim">✓ built in 4.55s</div>
+          <div class="l dim">✓ sidecar ready</div>
+          <div class="l">$ </div>
+        </div>
+        <div class="afoot">
+          <span class="ring" style="--p:0"><span>—</span></span>
+          <span class="meta">zsh · exit 0 · há 2m · main</span>
+          <span class="actions">
+            <button class="iconbtn" title="Reabrir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+            <button class="iconbtn danger" title="Remover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+      <!-- Worker 3 (claude) failed -->
+      <div class="agent">
+        <div class="ahead">
+          <span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 4.6L18.5 9l-3.6 3 1.1 4.8L12 14.5 7.9 16.9 9 12 5.4 9l4.7-1.4z"/></svg></span>
+          <div class="who">
+            <span class="name">worker-3 <span class="tag">worker</span></span>
+            <span class="task">Falhou no typecheck do protocol</span>
+          </div>
+          <span class="st failed"><span class="dot"></span>saiu · 1</span>
+        </div>
+        <div class="snap">
+          <div class="l err">error TS2345: type 'string' not assignable…</div>
+          <div class="l dim">entities.ts:51</div>
+          <div class="l err">ELIFECYCLE  exit code 1</div>
+        </div>
+        <div class="afoot">
+          <span class="ring hot" style="--p:44"><span>44%</span></span>
+          <span class="meta">claude · exit 1 · há 1m · wt/golden-reef</span>
+          <span class="actions">
+            <button class="iconbtn" title="Reabrir e re-tentar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+            <button class="iconbtn" title="Ver log completo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></button>
+            <button class="iconbtn danger" title="Remover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>Maps to</h2>
+  <ul>
+    <li><b>Team = tmux session, member = pane</b> — proposal §"The model"; rides the private server in <b>packages/agent-host/src/backends/tmux.ts</b>.</li>
+    <li><b>Live thumbnail</b> = <code>capture-pane -p -e -J</code> per member; <b>status dot</b> = <code>monitor-activity</code>/<code>monitor-silence</code> + <code>alert-*</code> hooks (no polling). Proposal §"Observability", tier 1 & 3.</li>
+    <li><b>Context ring</b> = existing <code>usage-watcher</code> → <code>SessionInfo.usage</code>; <b>task line</b> = <code>title-watcher</code> (OSC 0/2). <b>exit 0/1</b> = <code>exit-watcher</code> (<code>pane_dead_status</code>).</li>
+    <li><b>Adapter seam is code-level</b>: the UI lists only installed adapters (Claude Code + shell today); tmux sees bytes+pids, the <code>AgentAdapter</code> registry supplies identity. Never Claude-specific in the core, never phantom options in the UI.</li>
+    <li><b>Broadcast</b> = fan-out <code>send-keys -l</code> + <code>Enter</code>; role/lead tags = <code>@user-options</code> (<code>set -p @role …</code>).</li>
+  </ul>
+</div>
+</body>
+</html>

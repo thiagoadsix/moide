@@ -1,0 +1,222 @@
+# Proposal: tmux-powered Agent Teams (custom, self-hosted "team agents")
+
+**Status**: SOURCE OF TRUTH — vision + living roadmap. Each etapa below is its own tlc spec in a
+subfolder; when an etapa's status changes (spec'd → in progress → shipped), update the Roadmap
+table here IN THE SAME commit. This file is where anyone answers: what exists, what's next, what's missing.
+**Prototype (validated UX)**: `prototypes/mockups/tmux-agent-teams/0-journey.html` (interactive) + static views
+**Builds on**: `.specs/features/tmux-backend/` (the private tmux server we already run + harden)
+**Related**: `packages/agent-host/src/backends/tmux.ts`, `src/watchers/*`, `packages/adapters/*`, `src/lib/git.ts`
+
+## Roadmap — etapas (living status)
+
+| Etapa | Folder | Scope (one line) | Depends on | Status |
+|---|---|---|---|---|
+| 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | 📋 Spec draft |
+| 2 · Observability | `02-observability/` | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | — |
+| 3 · Control | `03-control/` | send to one · broadcast · interrupt · respawn from the UI | 1 | — |
+| 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
+| 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
+| 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
+
+Mapping to the journey prototype: etapa 1 = the spine (wizard → provision → roster);
+2–4 = the cockpit's live signals and actions; 5 = the "contexto → agentes" section; 6 = the
+instruction editor shortcut. The old P0–P4 phasing is superseded by this table.
+
+## Thesis
+
+We already run a **private tmux server** as a persistence backend. tmux is not only persistence —
+it is a full **programmatic control + observability substrate**. The same server that keeps a
+session alive across daemon restarts can also: spawn N agents, route input to any one of them,
+broadcast to all, and stream/snapshot exactly *what each one is doing right now* and *what it did*.
+
+That is precisely the gap "Claude team agents" fills — except we build it **fully custom on our
+side**: local, provider-mixed (Claude Code + Codex + Gemini + shell), typed, with a real GUI
+cockpit and total observability. No hosted black box.
+
+A **Team = one tmux session**; each **member = one pane/window** running an `AgentAdapter` launch.
+moIDE is the orchestrator that spawns, routes, and continuously observes.
+
+## What tmux actually gives us (capability map)
+
+| Need | tmux primitive | Unlocks |
+|---|---|---|
+| Spawn / topology | `new-session`, `new-window`, `split-window`, `respawn-pane -k` | dynamic team layout; restart a dead agent in place, keeping history |
+| Send input to ONE agent | `send-keys -t <pane>` (use `-l` literal + separate `Enter`) | per-agent chat box; interrupt with `C-c`/`Escape` |
+| Broadcast to ALL agents | `synchronize-panes on` or fan-out `send-keys` | "team, stop and rebase on main" |
+| **Live: what IS being done** | `pipe-pane -o 'cat >> log'` | full raw transcript stream per pane, poll-free — the observability backbone |
+| Agent state: working/idle/waiting | `monitor-activity`, `monitor-silence <s>` + `alert-activity`/`alert-silence` hooks | status badge without scraping the screen |
+| On-demand view w/o attaching | `capture-pane -p -e -J -S -` | live thumbnail/preview of every agent in a grid |
+| Structured state | `display-message -p -F '#{...}'` | `pane_current_command`, `pane_pid`, `pane_title` (OSC task), `pane_dead_status` (real exit), `pane_in_mode` |
+| **Event feed (no polling)** | hooks via `set-hook -g … run-shell` | `pane-died`, `pane-exited`, `alert-activity`, `alert-silence`, `client-attached`, `session-closed`, `window-linked`… |
+| Multiplexed event feed (alt) | control mode `-CC` `%`-notifications | one connection → `%output <paneid>`, `%window-add`, `%session-changed`, `%pane-mode-changed`, `%begin/%end/%error` blocks |
+| Coordination / handoff | `wait-for -L/-U/-S <channel>` | barriers: planner done → workers start |
+| Shared artifacts | `set-buffer` / `paste-buffer` | pass a diff/plan between agents |
+| App metadata on tmux objects | `@user-options` (`set -p @role planner`, `show-options -pv @role`) | store role, task id, adapter, spawn time per pane/session |
+
+## The observability layer (the core of the ask)
+
+Three tiers, poll-free where possible. "What is being done" + "what was done", per agent.
+
+1. **Live transcript** — `pipe-pane` per member → append log the daemon tails. Mirror the existing
+   watcher pattern (`usage-watcher` / `title-watcher` / `exit-watcher`). Feeds a per-agent activity
+   timeline in the UI. This is *what is being done*, streamed.
+2. **State** — hooks + `display-message`: status badge (working / idle / waiting-for-input /
+   exited N), current command, context-% (existing `usage-watcher`), title = current task
+   (existing `title-watcher`, needs `set-titles on` — already in our tmux config).
+3. **Snapshot** — `capture-pane` for a live thumbnail of every agent in a grid, no attach needed.
+
+**"What was done"** = persisted transcript (pipe-pane log + scrollback) **+ the workspace branch
+diff, attributable per front** (each member owns disjoint paths, so `git diff -- <owned paths>`
+splits the single diff by member; `lib/git.ts` already does worktree ops) **+** real exit code
+(`pane_dead_status`, already wired via `exit-watcher`).
+**"What is being done"** = live pipe-pane tail + activity/silence state + OSC title.
+
+## The control layer
+
+- Spawn / kill / respawn members.
+- **Route**: `send-keys` to a member (a chat box per agent).
+- **Broadcast**: one directive to all (fan-out or `synchronize-panes`).
+- **Interrupt**: send `C-c` / `Escape` to a stuck agent.
+- Read-only observe vs interactive external attach — we already emit `SessionInfo.attachCommand`.
+
+## Team ⇄ Workspace: ONE worktree by default
+
+A team anchors to a **workspace** — the concept moIDE already has (workspace = worktree + branch,
+via `workspace-manager` + `lib/git.ts`). The whole team (lead + workers + reviewer) runs **inside
+that single worktree**; isolation comes from **disjoint file ownership** (the fronts the
+auto-composition derives from the task graph), not from git.
+
+Why not worktree-per-member (the prior-art default): N worktrees = N × disk + N × `pnpm install`
+(node_modules per checkout — heavy in a pnpm workspace), a merge phase at the end that just moves
+conflicts instead of avoiding them, and N diffs to review. Single-worktree gives: one install, one
+branch, **one diff**, no merge phase, and the lead sees workers' edits live on the shared
+filesystem (which doubles as a coordination channel). This is also empirically how this repo's own
+features were built with parallel agents — same checkout, disjoint directory ownership, zero
+collisions.
+
+Rules that make it safe:
+- Fronts must be **disjoint by file ownership** (auto-composition enforces; lead arbitrates violations).
+- **Workers edit, they don't commit** — only the lead (or the user) touches the git index; avoids
+  index/stage races. Alternative: lead serializes commits per front.
+- **If two fronts collide, that's a decomposition bug**: re-split the fronts or serialize them.
+  No per-member worktrees — an escape hatch here would reintroduce the merge phase by the back door.
+
+## Coordination primitives (later phase)
+
+- `wait-for` channels for handoff barriers (planner → workers → reviewer).
+- Shared buffer / scratch file for artifacts (plus the shared worktree filesystem itself).
+- An optional **lead/orchestrator** pane that itself `send-keys` to worker panes = a fully custom,
+  local, provider-mixed agent-team.
+
+## Auto-composition from context (team size proposed, not typed)
+
+Instead of the user hand-picking N members, the wizard accepts **context sources** (spec.md,
+tasks.md, a folder of .md, a Notion page URL) and proposes the composition. Two tiers:
+
+1. **Deterministic** — when the context is a structured `tasks.md` (tlc format: deps + `[P]`
+   markers + file ownership), parse the dependency graph directly: disjoint file-ownership
+   subgraphs = independent fronts = worker count. No LLM call, instant, explainable
+   ("worker-daemon ← T2–T7 because they own `agent-host/**` and nothing else touches it").
+2. **Planner agent** — for unstructured context (prose spec, README, Notion), run the adapter's
+   **headless one-shot mode** (`claude -p --output-format json`, `codex exec`, …) with the context
+   and a fixed instruction: "split into independent workstreams, return TeamPlan JSON". Output is
+   zod-validated (`TeamPlanSchema`: members[] {name, role, adapter?, rationale, taskRefs[],
+   ownedPaths[]} + maxParallelism + notes). Malformed → fall back to manual.
+
+Rules: the proposal is **always editable** before create (user stays in command); every member
+carries **provenance** (which tasks/sections it owns) so the composition is auditable; worker
+count is capped by a user setting (default = detected fronts, max 5); the planner call is
+provider-agnostic — whichever adapter the user picks (or the cheapest available) does the planning.
+Common dependency roots (e.g. a shared `protocol` task that blocks everything) go to the **lead**,
+not a worker — same pattern we used implementing the tmux-backend feature itself.
+
+## Role instructions (how each member knows its job)
+
+Two instruction layers, injected differently:
+
+1. **Role instruction** — a stable markdown template per role (lead/worker/reviewer) owning the
+   TEAM PROTOCOL: workers edit but never commit; stay inside owned paths; signal
+   `wait-for build-<name>` when done + typecheck green; lead serializes commits and re-splits
+   colliding fronts; reviewer waits for the build gate and reviews the single branch diff per
+   front. Injected at **launch** via the adapter's mechanism — Claude Code:
+   `--append-system-prompt` with the rendered template. `AgentAdapter.launch()` grows an optional
+   `roleInstruction` input; each adapter maps it to its own flag (or ignores it — shell).
+2. **Front assignment** — dynamic, per member, from auto-composition (taskRefs + ownedPaths +
+   context sources). Delivered as the **first message** after spawn via `send-keys -l` (or
+   `load-buffer`/`paste-buffer` for large payloads).
+
+Why not CLAUDE.md: all members share one worktree, so a file can't differentiate members;
+launch flag + first message can.
+
+**Customization, 3 precedence levels**: per-team override (wizard shortcut, stored on the team
+record) > `AppSettings.teamRoleInstructions` (3 markdown templates, editable in Settings, zod
+`.default()` so old settings.json still parse) > built-in defaults. Templates support variables:
+`{{team}} {{workspace}} {{branch}} {{name}} {{front}} {{ownedPaths}}`.
+
+## Provider-agnostic (non-negotiable — see project memory)
+
+Everything above rides the existing `AgentAdapter` + `SessionBackendDriver` seams. tmux primitives
+are **provider-blind** — they see bytes + pids, not "Claude". Per-adapter specifics (context-% via
+Claude statusline; Codex/Gemini equivalents or empty) fill **optional** `SessionInfo` fields; the
+Team/orchestration protocol stays generic. Never bake Claude assumptions into the core.
+
+**The seam lives in the code, not the UI.** The UI only surfaces adapters that are actually
+installed/detected (today: Claude Code + shell, from `builtinAdapters` + `detect()`). No phantom
+"Codex/Gemini" options ship before those adapters exist — when a new adapter lands in the registry
+and detects, it appears in every picker automatically.
+
+## Control mode (`-CC`): reconsider — but only here
+
+We rejected `-CC` for *single-pane embedding* (correct — it fights xterm.js). For a **multi-agent
+feed** it is the natural fit: one control client multiplexes `%output` for ALL panes + lifecycle
+`%`-notifications over a single connection, instead of N `pipe-pane` files + N hooks. Worth a spike.
+Keep `pipe-pane` + hooks as the simple fallback. (Notifications never appear inside a `%begin/%end`
+output block — safe to parse.)
+
+## Prior art — steal the gotchas, don't reinvent
+
+Field is mature (2025–2026): primeline `claude-tmux-orchestration`, `Jedward23`/`absmartly`
+Tmux-Orchestrator, **NTM** (Named Tmux Manager — named sessions, broadcast, conflict detection,
+TUI), multi-agent-shogun, claude-squad, Composio, Agentrooms. Hard-won lessons to adopt:
+
+- `send-keys -l` (literal) **+ a separate `Enter`** — special chars in prompts break otherwise.
+- **Strip ANSI / cursor codes** before any regex on `capture-pane` output (agent TUIs are noisy).
+- Adaptive heartbeat cadence (their pattern: 30s stuck / 120s normal / 300s idle) — but we can be
+  **event-driven via hooks** instead of polling. That's our advantage.
+- Each worker = a full agent session (own context window, hooks, MCP) — not a sub-process toy.
+
+**Our differentiator**: a real GUI cockpit + typed zod protocol + persistence/reconcile +
+provider-agnostic core — versus their CLI/TUI scripts.
+
+## What we already have (leverage, don't rebuild)
+
+- Private tmux server (`tmux.ts`) + `reconcile()` persistence (survives daemon restart — proven).
+- Watcher pattern (`usage`/`title`/`exit`) — clone for pipe-pane transcript + activity/silence.
+- `AgentAdapter` registry (multi-provider) + `SessionBackendDriver` seam.
+- workspace = worktree + branch (`workspace-manager` + `lib/git.ts`) — the team's anchor.
+- Typed protocol (zod) — extend with generic `Team` / `Member` entities.
+
+## Possible future spike (not an etapa)
+
+- Control-mode (`-CC`) feed replacing the pipe-pane/hook fan-out — see "Control mode" section.
+  Only worth it if the per-member watcher fan-out shows real cost at N>5 members.
+
+## Risks / constraints
+
+- **ANSI-heavy TUI output** (Claude Code) is hard to parse → prefer *state signals* (hooks, OSC
+  title, statusline JSON) for machine decisions; use the transcript for the *human* view, not regex.
+- **`send-keys` with large prompts** → use `load-buffer`/`paste-buffer` or `-l` literal, not naive typing.
+- **Windows**: tmux is Unix-only → teams are a tmux-backend feature; pty backend gets a degraded /
+  no-team mode. Document it.
+- **Not Anthropic-hosted** → BYOK per adapter (existing security posture; never persist keys plaintext).
+
+## Sources
+
+- [Control Mode · tmux/tmux Wiki](https://github.com/tmux/tmux/wiki/Control-Mode)
+- [Hooks and Notifications · tmux/tmux (DeepWiki)](https://deepwiki.com/tmux/tmux/7.2-hooks-and-notifications)
+- [tmux(1) manual](https://man7.org/linux/man-pages/man1/tmux.1.html)
+- [Claude Code tmux Orchestration — primeline](https://primeline.cc/blog/tmux-orchestration) · [repo](https://github.com/primeline-ai/claude-tmux-orchestration)
+- [Multi-Agent Claude Code Team with tmux — EPAM](https://www.epam.com/insights/ai/blogs/step-by-step-guide-to-building-a-multi-agent-claude-code-ai-development-team)
+- [absmartly/Tmux-Orchestrator](https://github.com/absmartly/Tmux-Orchestrator) · [Jedward23/Tmux-Orchestrator](https://github.com/Jedward23/Tmux-Orchestrator)
+- [NTM review — vibecoding](https://vibecoding.app/blog/ntm-review)
+- [awesome-agent-orchestrators](https://github.com/andyrewlee/awesome-agent-orchestrators)
