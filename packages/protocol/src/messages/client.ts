@@ -55,6 +55,21 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     name: z.string(),
     dataBase64: z.string(),
   }),
+  /** Asks for the tail of a session's plain-text transcript. Answered with
+   * `session.transcript.result`; `maxBytes` is clamped server-side. */
+  z.object({
+    type: z.literal('session.transcript'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    maxBytes: z.number().int().positive().optional(),
+  }),
+  /** Asks for a one-shot snapshot of the session's visible pane, for roster
+   * thumbnails. Answered with `session.preview.result`. */
+  z.object({
+    type: z.literal('session.preview'),
+    requestId: z.string(),
+    sessionId: z.string(),
+  }),
   /** Creates a git worktree on `branch` (off `baseBranch`, defaults to the
    * repo's current branch) and launches a linked session inside it. The
    * worktree's path is computed by the daemon, always under

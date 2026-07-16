@@ -47,6 +47,22 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     sessionId: z.string(),
     exitCode: z.number().nullable(),
   }),
+  /** Reply to `session.transcript` — `truncated` flags that the transcript
+   * was longer than the returned tail. */
+  z.object({
+    type: z.literal('session.transcript.result'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    text: z.string(),
+    truncated: z.boolean(),
+  }),
+  /** Reply to `session.preview` — a plain-text snapshot of the visible pane. */
+  z.object({
+    type: z.literal('session.preview.result'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    text: z.string(),
+  }),
   z.object({ type: z.literal('session.updated'), session: SessionInfoSchema }),
   z.object({ type: z.literal('session.removed'), sessionId: z.string() }),
   z.object({
