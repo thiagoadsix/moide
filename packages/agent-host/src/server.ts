@@ -231,6 +231,26 @@ async function handle(
       });
       break;
     }
+    /** `ok:false` is benign absence (dead pane, pty that couldn't take the
+     * input); an oversized payload throws the typed `payload_too_large`. */
+    case 'session.sendText': {
+      const ok = await manager.sendText(msg.sessionId, msg.text);
+      send({ type: 'session.sendText.result', requestId: msg.requestId, sessionId: msg.sessionId, ok });
+      break;
+    }
+    case 'session.interrupt':
+      manager.interrupt(msg.sessionId);
+      break;
+    /** A member of an `ended` team stays terminal — rejected before the pane is
+     * touched; other guards (running, pty) surface from `manager.respawn`. */
+    case 'session.respawn': {
+      if (teamManager.memberTeamStatus(msg.sessionId) === 'ended') {
+        throw new TeamError('team_ended', 'Este team já foi encerrado.');
+      }
+      const ok = await manager.respawn(msg.sessionId);
+      send({ type: 'session.respawn.result', requestId: msg.requestId, sessionId: msg.sessionId, ok });
+      break;
+    }
     case 'workspace.create': {
       const { workspace, session } = await workspaceManager.create({
         repoPath: msg.repoPath,
@@ -319,6 +339,11 @@ async function handle(
     case 'team.remove':
       teamManager.remove(msg.teamId);
       break;
+    case 'team.broadcast': {
+      const delivered = await teamManager.broadcast(msg.teamId, msg.text);
+      send({ type: 'team.broadcast.result', requestId: msg.requestId, teamId: msg.teamId, delivered });
+      break;
+    }
     case 'team.suggest': {
       const suggestion = await suggestTeam({
         repoPath: msg.repoPath,
