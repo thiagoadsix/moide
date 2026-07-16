@@ -131,6 +131,12 @@ export interface TranscriptTail {
   truncated: boolean;
 }
 
+/** One member's delivery outcome from a `team.broadcast` fan-out. */
+export interface BroadcastDelivery {
+  memberName: string;
+  ok: boolean;
+}
+
 /** Replace-or-append by id. `team.updated` can legitimately arrive for a team
  * this client has never seen — on partial creation failure the daemon sends
  * NO `team.created`, only `team.updated` broadcasts as members come up plus a
@@ -172,6 +178,12 @@ export default function App() {
    * `session.sendText.result` with the delivered-ok flag, or `false` on
    * disconnect / a typed error. */
   const pendingSendTexts = useRef(new Map<string, (ok: boolean) => void>());
+  /** Same pattern, for `session.respawn` — resolved by `session.respawn.result`
+   * ok flag, or `false` on disconnect / a typed error. */
+  const pendingRespawns = useRef(new Map<string, (ok: boolean) => void>());
+  /** Same pattern, for `team.broadcast` — resolved by `team.broadcast.result`
+   * per-member outcomes, or `null` on disconnect / a typed error. */
+  const pendingBroadcasts = useRef(new Map<string, (delivered: BroadcastDelivery[] | null) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -286,6 +298,18 @@ export default function App() {
         }
         pendingSendTexts.current.clear();
       }
+      if (state === 'disconnected' && pendingRespawns.current.size > 0) {
+        for (const resolve of pendingRespawns.current.values()) {
+          resolve(false);
+        }
+        pendingRespawns.current.clear();
+      }
+      if (state === 'disconnected' && pendingBroadcasts.current.size > 0) {
+        for (const resolve of pendingBroadcasts.current.values()) {
+          resolve(null);
+        }
+        pendingBroadcasts.current.clear();
+      }
     });
     const offMessage = client.onMessage((msg) => {
       switch (msg.type) {
@@ -379,6 +403,22 @@ export default function App() {
           if (resolve) {
             pendingSendTexts.current.delete(msg.requestId);
             resolve(msg.ok);
+          }
+          break;
+        }
+        case 'session.respawn.result': {
+          const resolve = pendingRespawns.current.get(msg.requestId);
+          if (resolve) {
+            pendingRespawns.current.delete(msg.requestId);
+            resolve(msg.ok);
+          }
+          break;
+        }
+        case 'team.broadcast.result': {
+          const resolve = pendingBroadcasts.current.get(msg.requestId);
+          if (resolve) {
+            pendingBroadcasts.current.delete(msg.requestId);
+            resolve(msg.delivered);
           }
           break;
         }
@@ -521,6 +561,20 @@ export default function App() {
           if (resolveSendText && msg.requestId) {
             pendingSendTexts.current.delete(msg.requestId);
             resolveSendText(false);
+          }
+          const resolveRespawn = msg.requestId
+            ? pendingRespawns.current.get(msg.requestId)
+            : undefined;
+          if (resolveRespawn && msg.requestId) {
+            pendingRespawns.current.delete(msg.requestId);
+            resolveRespawn(false);
+          }
+          const resolveBroadcast = msg.requestId
+            ? pendingBroadcasts.current.get(msg.requestId)
+            : undefined;
+          if (resolveBroadcast && msg.requestId) {
+            pendingBroadcasts.current.delete(msg.requestId);
+            resolveBroadcast(null);
           }
           break;
         }
@@ -726,6 +780,36 @@ export default function App() {
   const interruptMember = useCallback(
     (sessionId: string): void => {
       client.send({ type: 'session.interrupt', sessionId });
+    },
+    [client],
+  );
+
+  /** `session.respawn` round trip — resolves the ok flag (`false` on
+   * disconnect, a typed error, or a pane that's gone). */
+  const respawnMember = useCallback(
+    (sessionId: string): Promise<boolean> => {
+      if (client.state !== 'connected') return Promise.resolve(false);
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<boolean>((resolve) => {
+        pendingRespawns.current.set(requestId, resolve);
+      });
+      client.send({ type: 'session.respawn', requestId, sessionId });
+      return promise;
+    },
+    [client],
+  );
+
+  /** `team.broadcast` round trip — resolves the per-member delivery outcomes
+   * (`null` on disconnect or a typed error). */
+  const broadcastToTeam = useCallback(
+    (teamId: string, text: string): Promise<BroadcastDelivery[] | null> => {
+      if (client.state !== 'connected') return Promise.resolve(null);
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<BroadcastDelivery[] | null>((resolve) => {
+        pendingBroadcasts.current.set(requestId, resolve);
+      });
+      client.send({ type: 'team.broadcast', requestId, teamId, text });
+      return promise;
     },
     [client],
   );
@@ -974,6 +1058,8 @@ export default function App() {
                 onFetchTranscript={fetchSessionTranscript}
                 onSendText={sendMemberText}
                 onInterrupt={interruptMember}
+                onRespawn={respawnMember}
+                onBroadcast={broadcastToTeam}
               />
             ) : (
               <PaneView

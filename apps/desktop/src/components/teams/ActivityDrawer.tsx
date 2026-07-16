@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Square } from 'lucide-react';
+import { RotateCcw, Square } from 'lucide-react';
 import type { SessionInfo, TeamRole } from '@moide/protocol';
 import type { TranscriptTail } from '../../App';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -28,6 +28,10 @@ interface ActivityDrawerProps {
   onFetchTranscript(sessionId: string): Promise<TranscriptTail | null>;
   onSendText(sessionId: string, text: string): Promise<boolean>;
   onInterrupt(sessionId: string): void;
+  onRespawn(sessionId: string): Promise<boolean>;
+  /** Whether respawn is offered for this member (active team, tmux backend) —
+   * the button still only shows once the session is exited. */
+  respawnable: boolean;
 }
 
 export function ActivityDrawer({
@@ -42,6 +46,8 @@ export function ActivityDrawer({
   onFetchTranscript,
   onSendText,
   onInterrupt,
+  onRespawn,
+  respawnable,
 }: ActivityDrawerProps) {
   const { t } = useI18n();
   const RoleIcon = ROLE_ICONS[role];
@@ -56,6 +62,8 @@ export function ActivityDrawer({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(false);
+  const [respawning, setRespawning] = useState(false);
+  const [respawnError, setRespawnError] = useState(false);
 
   /** Fetch on open, refetch on `session.updated` transition frames (activity
    * or last-output change) — no polling while the drawer sits open. */
@@ -106,6 +114,15 @@ export function ActivityDrawer({
     else setSendError(true);
   };
 
+  const submitRespawn = async () => {
+    if (sessionId === undefined || respawning) return;
+    setRespawning(true);
+    setRespawnError(false);
+    const ok = await onRespawn(sessionId);
+    setRespawning(false);
+    if (!ok) setRespawnError(true);
+  };
+
   const stateText =
     running && activity !== undefined ? t(`teams.drawer.state.${activity}`) : statusText;
 
@@ -154,6 +171,24 @@ export function ActivityDrawer({
                   onClick={() => onInterrupt(sessionId)}
                 >
                   <Square size={12} aria-hidden />
+                </Button>
+              ) : null}
+              {!running && respawnable && sessionId !== undefined ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="flex-none cursor-pointer text-muted-foreground hover:text-foreground disabled:opacity-60"
+                  aria-label={t('teams.control.respawn')}
+                  title={t('teams.control.respawn')}
+                  disabled={respawning}
+                  onClick={() => void submitRespawn()}
+                >
+                  <RotateCcw
+                    size={12}
+                    aria-hidden
+                    className={respawning ? 'animate-spin' : undefined}
+                  />
                 </Button>
               ) : null}
               <Button
@@ -231,6 +266,11 @@ export function ActivityDrawer({
           {sendError ? (
             <p className="m-0 flex-none text-[10.5px] text-destructive">
               {t('teams.control.sendFailed')}
+            </p>
+          ) : null}
+          {respawnError ? (
+            <p className="m-0 flex-none text-[10.5px] text-destructive">
+              {t('teams.control.respawnFailed')}
             </p>
           ) : null}
         </div>

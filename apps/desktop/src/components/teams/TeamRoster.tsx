@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ScrollText, Square, Users } from 'lucide-react';
+import { RotateCcw, ScrollText, Square, Users } from 'lucide-react';
 import type {
   AdapterInfo,
   ContextIndicatorSettings,
@@ -8,7 +8,7 @@ import type {
   TeamMemberInfo,
   WorkspaceInfo,
 } from '@moide/protocol';
-import type { TranscriptTail } from '../../App';
+import type { BroadcastDelivery, TranscriptTail } from '../../App';
 import { useI18n } from '../../i18n/I18nProvider';
 import { numVal } from '../../lib/usage';
 import { cn } from '../../lib/utils';
@@ -16,6 +16,7 @@ import { UsageRing } from '../glyphs';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
+import { Textarea } from '../ui/textarea';
 import { ActivityDrawer } from './ActivityDrawer';
 import { CopyAttachButton } from './CopyAttachButton';
 import { ROLE_ICONS } from './role-icons';
@@ -80,6 +81,12 @@ interface TeamRosterProps {
   onSendText(sessionId: string, text: string): Promise<boolean>;
   /** `session.interrupt` — fire-and-forget interrupt of a running member. */
   onInterrupt(sessionId: string): void;
+  /** `session.respawn` round trip for an exited member of an active team —
+   * resolves ok (`false` when the pane is gone). */
+  onRespawn(sessionId: string): Promise<boolean>;
+  /** `team.broadcast` round trip — resolves per-member delivery outcomes
+   * (`null` on disconnect / a typed error). */
+  onBroadcast(teamId: string, text: string): Promise<BroadcastDelivery[] | null>;
 }
 
 export function TeamRoster({
@@ -95,6 +102,8 @@ export function TeamRoster({
   onFetchTranscript,
   onSendText,
   onInterrupt,
+  onRespawn,
+  onBroadcast,
 }: TeamRosterProps) {
   const { t } = useI18n();
   const ended = team.status === 'ended';
@@ -123,6 +132,51 @@ export function TeamRoster({
     memberId: string;
     open: boolean;
   } | null>(null);
+
+  const [respawningId, setRespawningId] = useState<string | null>(null);
+  const [respawnFailedId, setRespawnFailedId] = useState<string | null>(null);
+  const respawnFailedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (respawnFailedTimer.current) clearTimeout(respawnFailedTimer.current);
+    },
+    [],
+  );
+
+  const respawnMemberCard = async (memberId: string, sessionId: string) => {
+    setRespawningId(memberId);
+    setRespawnFailedId(null);
+    const ok = await onRespawn(sessionId);
+    setRespawningId(null);
+    if (ok) return;
+    setRespawnFailedId(memberId);
+    if (respawnFailedTimer.current) clearTimeout(respawnFailedTimer.current);
+    respawnFailedTimer.current = setTimeout(() => setRespawnFailedId(null), 4000);
+  };
+
+  const [broadcastDraft, setBroadcastDraft] = useState('');
+  const [broadcasting, setBroadcasting] = useState(false);
+  const [broadcastSummary, setBroadcastSummary] = useState<string | null>(null);
+
+  const submitBroadcast = async () => {
+    if (broadcasting || broadcastDraft.trim() === '') return;
+    setBroadcasting(true);
+    setBroadcastSummary(null);
+    const delivered = await onBroadcast(team.id, broadcastDraft);
+    setBroadcasting(false);
+    if (delivered === null) {
+      setBroadcastSummary(t('teams.control.broadcast.failed'));
+      return;
+    }
+    setBroadcastDraft('');
+    const okCount = delivered.filter((entry) => entry.ok).length;
+    const failedNames = delivered.filter((entry) => !entry.ok).map((entry) => entry.memberName);
+    const parts = [t('teams.control.broadcast.result', { ok: okCount, total: delivered.length })];
+    if (failedNames.length > 0) {
+      parts.push(t('teams.control.broadcast.failedNames', { names: failedNames.join(', ') }));
+    }
+    setBroadcastSummary(parts.join(' · '));
+  };
 
   const memberStatusText = (member: TeamMemberInfo, session: SessionInfo | undefined) => {
     const exitCode = session?.exitCode ?? null;
@@ -281,6 +335,24 @@ export function TeamRoster({
                 <Square size={12} aria-hidden />
               </Button>
             ) : null}
+            {session !== undefined && session.status === 'exited' && !ended && backend === 'tmux' ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="relative flex-none cursor-pointer text-muted-foreground transition-colors duration-150 hover:text-foreground disabled:opacity-60"
+                aria-label={t('teams.control.respawn')}
+                title={t('teams.control.respawn')}
+                disabled={respawningId === member.id}
+                onClick={() => respawnMemberCard(member.id, session.id)}
+              >
+                <RotateCcw
+                  size={12}
+                  aria-hidden
+                  className={respawningId === member.id ? 'animate-spin' : undefined}
+                />
+              </Button>
+            ) : null}
             {session !== undefined && backend === 'tmux' ? (
               <Button
                 type="button"
@@ -317,6 +389,11 @@ export function TeamRoster({
         ) : null}
         {variant === 'tile' && session ? (
           <div className="flex min-w-0 items-center">{statusCluster}</div>
+        ) : null}
+        {respawnFailedId === member.id ? (
+          <p className="m-0 flex-none text-[10.5px] text-destructive">
+            {t('teams.control.respawnFailed')}
+          </p>
         ) : null}
       </article>
     );
@@ -393,6 +470,44 @@ export function TeamRoster({
           </span>
         ) : null}
       </header>
+      {!ended && memberSessions.length > 0 ? (
+        <form
+          className="mx-4 mt-3 flex flex-none items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitBroadcast();
+          }}
+        >
+          <Textarea
+            value={broadcastDraft}
+            onChange={(event) => setBroadcastDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault();
+                void submitBroadcast();
+              }
+            }}
+            placeholder={t('teams.control.broadcast.placeholder', { count: memberSessions.length })}
+            rows={1}
+            disabled={broadcasting}
+            className="max-h-24 min-h-8 flex-1 resize-none px-2.5 py-1.5 font-mono text-[11px]"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            className="flex-none cursor-pointer"
+            disabled={broadcasting || broadcastDraft.trim() === ''}
+          >
+            {t('teams.control.broadcast.send')}
+          </Button>
+        </form>
+      ) : null}
+      {broadcastSummary !== null ? (
+        <p className="mx-4 mt-1.5 mb-0 flex-none font-mono text-[10.5px] text-muted-foreground">
+          {broadcastSummary}
+        </p>
+      ) : null}
       {ended ? (
         <div className="mx-4 mt-3 mb-0 flex flex-none items-center gap-3 rounded-md border border-border bg-card px-3 py-2">
           <p className="m-0 min-w-0 flex-1 text-xs leading-[1.45] text-muted-foreground">
@@ -466,6 +581,8 @@ export function TeamRoster({
           onFetchTranscript={onFetchTranscript}
           onSendText={onSendText}
           onInterrupt={onInterrupt}
+          onRespawn={onRespawn}
+          respawnable={!ended && backend === 'tmux'}
         />
       ) : null}
     </div>
