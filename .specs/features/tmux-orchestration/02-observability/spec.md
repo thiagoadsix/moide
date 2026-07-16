@@ -3,7 +3,7 @@
 **Parent**: `.specs/features/tmux-orchestration/proposal.md` (source of truth — update its Roadmap table when this etapa changes status)
 **Prototype**: `prototypes/mockups/tmux-agent-teams/2-observability.html` (states/timeline) + `1-cockpit.html` (drawer, thumbnails, status dots)
 **Research**: tmux wiki Advanced-Use + Control-Mode re-mined 2026-07-16 (subagent report distilled into `design.md` §Research Findings; corrections folded into proposal §Scripting rules / §Control mode)
-**Status**: Draft — awaiting approval
+**Status**: Shipped — 2026-07-16 (validated: daemon e2e over real tmux + browser UAT with live Claude Code members; see tasks.md Execution notes)
 
 ## Problem Statement
 
@@ -20,14 +20,14 @@ itself: `pipe-pane` transcripts on the private server, watched by the daemon.
 
 ## Goals
 
-- [ ] Every tmux session (member or standalone) shows a live working / idle state in the sidebar
+- [x] Every tmux session (member or standalone) shows a live working / idle state in the sidebar
       and roster, derived poll-free from transcript growth.
-- [ ] Every tmux session keeps a persistent local transcript ("what was done"); a drawer shows the
+- [x] Every tmux session keeps a persistent local transcript ("what was done"); a drawer shows the
       recent tail without attaching.
-- [ ] Roster cards show an on-demand screen thumbnail (`capture-pane`), no attach needed.
-- [ ] Front text is delivered only when the member's TUI is ready (fixes etapa-1 D4) — typed AND
+- [x] Roster cards show an on-demand screen thumbnail (`capture-pane`), no attach needed.
+- [x] Front text is delivered only when the member's TUI is ready (fixes etapa-1 D4) — typed AND
       submitted.
-- [ ] Best-effort "attention" signal (BEL) surfaces agents asking for input (P2).
+- [x] Best-effort "attention" signal (BEL) surfaces agents asking for input (P2).
 
 ## Out of Scope
 
@@ -72,6 +72,10 @@ can see the team breathing without attaching to anyone.
 **Independent Test**: create a team; while a member prints output its dot pulses (working);
 stop typing/output for > IDLE_AFTER_MS → dot dims (idle); `session.updated` frames arrive only on
 transitions (observe WS traffic), not continuously while output streams.
+✅ PASSED 2026-07-16 — daemon e2e: working frame 308 ms after output, idle at threshold+sweep,
+exactly 1 transition frame during a 3 s `yes` storm; browser UAT: live team of 3 Claude members,
+working→idle observed in drawer + rails. (Required the post-e2e watcher rewrite — see design
+§Research 8: macOS kqueue dir-watch is deaf to held-fd appends.)
 
 ### P1: Transcript + timeline drawer ⭐
 
@@ -98,6 +102,11 @@ without attaching, so reviewing the team doesn't mean juggling N terminals.
 **Independent Test**: run a member that prints a known marker; open the drawer → marker visible,
 no ANSI garbage; kill the daemon, produce more output, restart → drawer shows a CONTINUOUS
 transcript (pipe-pane kept writing while the daemon was down; the file has no gap).
+✅ PASSED 2026-07-16 — daemon e2e: marker round-trip with ESC bytes present in the raw file and
+absent from the reply; downtime marker injected via external `tmux send-keys` landed with no gap;
+re-arm after restart kept piping (stop-then-start verified). Browser UAT: drawer showed the
+stripped Claude TUI tail + state + relative time; ended-member transcript retention verified at
+the daemon level (files survive until `remove()`, deleted on team removal — observed live).
 
 ### P1: Ready-gated front delivery (fixes etapa-1 D4) ⭐
 
@@ -115,6 +124,10 @@ submitted first message, so members start working without me attaching to press 
 
 **Independent Test**: create a team with a front on a worker → the front appears in the member's
 conversation as a SUBMITTED message (etapa-1 e2e left it unsubmitted in the input box).
+✅ PASSED 2026-07-16 — daemon e2e (deterministic `claude` shim): front typed AND submitted at
+first-output + 1043 ms (≈700 ms settle + 300 ms debounce); before the watcher fix it always fell
+back to the 20 s timeout, which is what the pre-fix run demonstrated. Timeout fallback path also
+exercised (sends + logs).
 
 ### P2: Roster thumbnails
 
@@ -167,26 +180,29 @@ conversation as a SUBMITTED message (etapa-1 e2e left it unsubmitted in the inpu
 
 | ID | Story | What | Status |
 |---|---|---|---|
-| OBS-01 | Activity + Transcript | Driver arms/re-arms pipe-pane transcripts (stop-then-start, never `-o`); file lifecycle: 0600, append, 16 MB truncate, delete-on-remove, boot orphan sweep | Planned |
-| OBS-02 | Activity | transcript-watcher: fs.watch on transcripts dir, per-file debounce, `lastOutputAt` + appended-bytes callback | Planned |
-| OBS-03 | Activity | Activity engine: working/idle state machine (IDLE_AFTER_MS), transition-only broadcasts | Planned |
-| OBS-04 | Activity | Protocol: `SessionInfo.activity?/lastOutputAt?` optional adapter-generic fields | Planned |
-| OBS-05 | Transcript | Protocol + daemon: `session.transcript` request/reply, server-side ANSI strip, tail + truncated flag | Planned |
-| OBS-06 | Front delivery | TeamManager first-settle gate (`READY_SETTLE_MS`/`READY_TIMEOUT_MS`), event-driven, timeout fallback | Planned |
-| OBS-07 | Activity UI | Status dots (sidebar rows, member rows, roster cards) + Times badge attention accent | Planned |
-| OBS-08 | Timeline UI | Activity drawer on roster card: stripped tail + state + relative time, refresh on transitions | Planned |
-| OBS-09 | Thumbnails | Protocol + daemon `session.preview` (capture-pane -p -J) + roster card thumb w/ client-side refresh | Planned |
-| OBS-10 | Attention | Stateful BEL-not-OSC scanner + attention set/clear semantics + badge wiring | Planned |
+| OBS-01 | Activity + Transcript | Driver arms/re-arms pipe-pane transcripts (stop-then-start, never `-o`); file lifecycle: 0600, append, 16 MB truncate, delete-on-remove, boot orphan sweep | Done |
+| OBS-02 | Activity | transcript-watcher: dir watch for membership + per-file fs.watch for growth (macOS kqueue — design §Research 8), per-file debounce, `lastOutputAt` + appended-bytes callback | Done |
+| OBS-03 | Activity | Activity engine: working/idle state machine (IDLE_AFTER_MS), transition-only broadcasts | Done |
+| OBS-04 | Activity | Protocol: `SessionInfo.activity?/lastOutputAt?` optional adapter-generic fields | Done |
+| OBS-05 | Transcript | Protocol + daemon: `session.transcript` request/reply, server-side ANSI strip, tail + truncated flag | Done |
+| OBS-06 | Front delivery | TeamManager first-settle gate (`READY_SETTLE_MS`/`READY_TIMEOUT_MS`), event-driven, timeout fallback | Done |
+| OBS-07 | Activity UI | Status dots (liveness rails: pulse/dim/blink) + Times badge attention accent (failed-red precedence) | Done |
+| OBS-08 | Timeline UI | Activity drawer on roster card: stripped tail + state + relative time, refresh on transitions | Done |
+| OBS-09 | Thumbnails | Protocol + daemon `session.preview` (capture-pane -p -J) + roster card thumb w/ 3 s client pull while mounted | Done |
+| OBS-10 | Attention | Stateful BEL-not-OSC scanner + attention set/clear semantics + badge wiring | Done |
 
 **Coverage:** 10 total, 10 mapped to stories, 0 unmapped.
 
 ## Success Criteria
 
-- [ ] Independent tests of the three P1 stories pass on macOS with brew tmux (real `claude`).
-- [ ] Etapa-1 D4 demonstrably fixed: front text submitted, not just typed.
-- [ ] Daemon restart: activity resumes and the transcript is continuous across the gap.
-- [ ] `pnpm -r typecheck` green; smoke green; **new vitest unit tests green** (ANSI/BEL scanner +
-      activity reducer — vitest mirrors the existing `apps/desktop` setup into `agent-host`);
-      zero behavior change for pty sessions and for tmux sessions when features unused.
-- [ ] Proposal Roadmap table updated in the same commits; CLAUDE.md testing note refreshed
+- [x] Independent tests of the three P1 stories pass on macOS with brew tmux (real `claude`) —
+      daemon e2e (2 rounds, second after the watcher fix: all PASS) + browser UAT with a live
+      3-member Claude Code team (thumbs, drawer, rails, relative times all live).
+- [x] Etapa-1 D4 demonstrably fixed: front submitted at first-output + ~1 s (was 20 s timeout).
+- [x] Daemon restart: activity resumes (offsets seed to file size — no stale-BEL replay) and the
+      transcript is continuous across the gap (external output injected while down).
+- [x] `pnpm -r typecheck` green; smoke green; vitest green (13 term-scan tests in `agent-host`,
+      23 total repo-wide); pty run: no transcripts, no activity fields, empty replies, zero
+      regressions (daemon e2e check 9).
+- [x] Proposal Roadmap table updated in the same commits; CLAUDE.md testing note refreshed
       (vitest exists now).

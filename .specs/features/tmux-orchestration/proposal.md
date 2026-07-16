@@ -12,7 +12,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | Etapa | Folder | Scope (one line) | Depends on | Status |
 |---|---|---|---|---|
 | 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | ✅ Shipped 2026-07-15 ([tasks](01-team-core/tasks.md)) |
-| 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | 📋 Spec + design + tasks draft — awaiting approval |
+| 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | ✅ Shipped 2026-07-16 ([tasks](02-observability/tasks.md)) |
 | 3 · Control | `03-control/` | send to one · broadcast · interrupt · respawn from the UI | 1 | — |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
 | 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |

@@ -2,7 +2,32 @@
 
 **Spec**: `.specs/features/tmux-orchestration/02-observability/spec.md`
 **Design**: `.specs/features/tmux-orchestration/02-observability/design.md`
-**Status**: Draft — awaiting approval
+**Status**: Done — all 15 tasks executed 2026-07-16 (parallel subagents; daemon e2e ×2 + browser UAT)
+
+## Execution deltas (what shipped differently from the plan)
+
+- **T7 rewritten after e2e** (`fix(agent-host): per-file transcript watchers`): the planned
+  single-dir-watch shape is deaf to pipe-pane appends on macOS (design §Research 8, discovered by
+  the first e2e round — 3 checks failed naturally, all traced to this one cause). Shipped hybrid:
+  dir watch = membership, per-file watch = growth, offset-adopt-at-size, first-event-anchored
+  debounce. Second e2e round: all PASS (working frame 308 ms, front-settle +1043 ms vs 20 s before).
+- **T8 delta**: `ManagedSession.backendSessionId` kept after exit (additive) so exited sessions
+  still resolve transcript paths for `remove()` cleanup.
+- **T10 delta (anticipated Where-deviation)**: server.ts has no driver access, so two minimal
+  passthroughs landed on SessionManager (`transcriptPath(sessionId)`, `capturePreview(sessionId)`),
+  keyed by the exit-surviving name so ended sessions keep drawer access.
+- **T11 delta**: front delivery call-site changed `await` → `void` (fire-and-forget) — the settle
+  gate inside a sequential fan-out loop would have serialized member spawns; `deliverFront` never
+  rejects, so this is safe. Per-member gates now run concurrently.
+- **T12 delta**: "dots" are the existing left-edge liveness rails (DESIGN.md One Hue Rule):
+  working = existing pulse, idle = static Ash, attention = hard blink `steps(2)` — no new hue.
+- **T13/T14 gating**: thumbs poll only `running && activity !== undefined`; the drawer affordance
+  gates on `backend === 'tmux'` instead (so ENDED members keep their transcript view).
+- **Concurrency note**: executed alongside another live session editing the same repo — its work
+  was landed as two labeled snapshot commits, T9's commit was hunk-split via git plumbing, and
+  T10/T11 were built on an isolated worktree branch merged back after (one trivial doc conflict).
+- **Etapa-1 D4 formally closed** by OBS-06; known micro-race documented: output beginning before
+  `pipe-pane` arming (instant-banner shims only; real TUIs paint later) can predate the transcript.
 
 ## Testing posture (updated from etapa 1)
 

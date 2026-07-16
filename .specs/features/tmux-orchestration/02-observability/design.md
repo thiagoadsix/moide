@@ -34,6 +34,15 @@ re-verified in T17's live checks:
    updates, which Claude Code emits constantly).
 7. **pipe-pane runs the command via the default shell with `$TMUX_PANE` set [man]** — we don't
    depend on either; the command is a self-contained quoted `cat >> "<abs path>"`.
+8. **[Empirical, e2e 2026-07-16] macOS `fs.watch(dir)` (kqueue) receives NO events for appends to
+   a file held open by another process** — and pipe-pane's `cat >>` holds its fd for the session's
+   entire life, so a directory watch is deaf to all pane output (Linux inotify would mask this).
+   A per-file `fs.watch(file)` fires ~instantly on the same appends. Hence the shipped watcher is
+   a hybrid: dir watch for membership (file created/deleted), per-file watch for growth. Two more
+   fixes from the same e2e: adopt pre-existing files at offset = size (never replay history — a
+   restart would re-fire historical BELs as spurious `attention`), and anchor the per-file
+   debounce to the FIRST unflushed event (a reset-per-event debounce is starved forever by
+   sustained streaming output).
 
 ## Architecture Overview
 
@@ -95,13 +104,19 @@ graph TD
 - **Location**: `packages/agent-host/src/watchers/transcript-watcher.ts` (new)
 - **Interfaces**:
   - `startTranscriptWatcher(onActivity: (backendSessionName: string, appended: Buffer, at: number) => void): () => void`
-  - Tracks per-file read offset; on event reads only the delta (`fs.createReadStream(start)` or
-    `fs.read` at offset); offset resets to 0 when file shrank (rotation).
+  - **Hybrid watch (as shipped — §Research 8)**: dir `fs.watch` handles membership only (new
+    `.log` → register at offset 0 + per-file watcher; gone → untrack); a per-file
+    `fs.watch(file)` drives the flush — the dir watch alone never fires for pipe-pane appends on
+    macOS. Initial scan adopts existing files at offset = current size (no history replay).
+  - Tracks per-file read offset; on flush reads only the delta at offset; offset resets to 0 when
+    the file shrank (rotation).
   - Enforces `TRANSCRIPT_MAX_BYTES` (16 MB): when exceeded, `ftruncate` to 0 (O_APPEND writer keeps
-    working at new EOF).
-  - Debounce ~300 ms per file (coalesce bursts; activity precision does not need per-write events).
+    working at new EOF; same inode, so the per-file watcher survives).
+  - Debounce ~300 ms per file anchored to the first unflushed event (coalesces bursts without
+    being starved by sustained streaming).
 - **Dependencies**: transcripts dir from config.
-- **Reuses**: usage-watcher structure verbatim (watch, per-key timers, disposer).
+- **Reuses**: usage-watcher's per-key timers + disposer discipline (its single-dir-watch shape was
+  NOT reusable here — see §Research 8).
 
 ### 3. scan lib (pure)
 

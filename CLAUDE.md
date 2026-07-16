@@ -22,7 +22,7 @@ pnpm build                                        # tauri build (per-OS bundle)
 pnpm --filter @moide/agent-host smoke     # headless smoke test of the daemon over WS (see below)
 ```
 
-There is no lint config and no unit test framework in this repo — the only automated check is `pnpm typecheck` and the daemon smoke test. The smoke test (`packages/agent-host/scripts/smoke.mjs`) requires the daemon to already be running (`pnpm daemon` or `pnpm tauri dev` in another terminal); it connects over the real WebSocket, opens a `shell` session, writes an echo command, and asserts the output round-trips through the PTY.
+There is no lint config. Automated checks: `pnpm typecheck`, vitest unit tests (`pnpm --filter @moide/desktop test` for the tours logic, `pnpm --filter @moide/agent-host test` for the terminal escape-sequence scanner `lib/term-scan.ts` — pure daemon libs get unit tests, everything else relies on typecheck/smoke/manual), and the daemon smoke test. The smoke test (`packages/agent-host/scripts/smoke.mjs`) requires the daemon to already be running (`pnpm daemon` or `pnpm tauri dev` in another terminal); it connects over the real WebSocket, opens a `shell` session, writes an echo command, and asserts the output round-trips through the PTY.
 
 To work on just the daemon, run `pnpm daemon` in one terminal and the smoke test in another. To work on just the UI without Tauri, `apps/desktop` has `pnpm dev:ui` (runs the daemon + Vite concurrently, browser only — no Tauri window, so `daemon_info` won't resolve via `invoke`; `isTauriEnv()` gates that path).
 
