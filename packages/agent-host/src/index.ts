@@ -10,6 +10,7 @@ import { startServer } from './server.js';
 import { SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
 import { startExitWatcher } from './watchers/exit-watcher.js';
+import { startTranscriptWatcher } from './watchers/transcript-watcher.js';
 import { startUsageWatcher } from './watchers/usage-watcher.js';
 import { TeamManager } from './managers/team-manager.js';
 import { WorkspaceManager } from './managers/workspace-manager.js';
@@ -120,6 +121,14 @@ async function main(): Promise<void> {
       ? startExitWatcher((name, code) => manager.applyBackendExit(name, code))
       : () => {};
 
+  /** Bridges transcript file growth → the activity engine (OBS-02); started
+   * after `reconcile()` — which seeds `lastOutputAt` from transcript mtimes —
+   * so boot stat races can't double-fire. No-op disposer under pty. */
+  const stopTranscriptWatcher =
+    driver.id === 'tmux'
+      ? startTranscriptWatcher((name, appended, at) => manager.applyTranscriptActivity(name, appended, at))
+      : () => {};
+
   const token = process.env.AGENT_HOST_TOKEN ?? randomBytes(24).toString('base64url');
   const server = await startServer(token, () => ({
     daemonVersion: DAEMON_VERSION,
@@ -170,6 +179,7 @@ async function main(): Promise<void> {
     clearInterval(autoSyncTimer);
     stopUsageWatcher();
     stopExitWatcher();
+    stopTranscriptWatcher();
     manager.disposeAll();
     server.close();
     removeDaemonInfo();
