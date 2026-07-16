@@ -233,6 +233,16 @@ export const tmuxDriver: SessionBackendDriver = {
     }
   },
 
+  /** No `-S`: visible screen only. No `-e`: plain text, colors are future
+   * work. `-J` joins wrapped lines and preserves trailing spaces. */
+  async capturePreview(backendSessionId) {
+    try {
+      return await run(['capture-pane', '-t', backendSessionId, '-p', '-J']);
+    } catch {
+      return '';
+    }
+  },
+
   transcriptPath(backendSessionId) {
     return transcriptFilePath(backendSessionId);
   },

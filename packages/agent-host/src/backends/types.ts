@@ -86,6 +86,10 @@ export interface SessionBackendDriver {
    * reconnected to, so it isn't a blank terminal — empty string (never a
    * throw) if unavailable. Only meaningful alongside `reattach`. */
   captureScrollback?(backendSessionId: string): Promise<string>;
+  /** Current visible screen as plain text (deliberately no color escapes —
+   * future work) — empty string (never a throw) if unavailable. Backends
+   * with no server to query (`pty`) must not implement it. */
+  capturePreview?(backendSessionId: string): Promise<string>;
   /** Absolute path of the session's append-only transcript file, keyed by
    * `BackendSession.backendSessionId` (the session NAME). Omitted ⇒ the
    * backend keeps no transcripts (`pty` must not implement it). */
