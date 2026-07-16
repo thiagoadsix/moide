@@ -57,6 +57,10 @@ export interface BackendSession {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
+  /** Releases our attach client without ending the backend session — the
+   * `tmux` dead pane (`remain-on-exit`) lingers so it can later be respawned.
+   * `pty` has no such split and omits it. */
+  detachClient?(): void;
   /** Retorna uma função de dispose. */
   onData(cb: (data: string) => void): () => void;
   /** Retorna uma função de dispose. */
@@ -106,6 +110,10 @@ export interface SessionBackendDriver {
    * recovered from a leftover exit file. Only meaningful when
    * `caps.survivesDaemonRestart`; a no-op if the session is already gone. */
   killSession?(backendSessionId: string): void;
+  /** The daemon's own backend session names currently on the server — used at
+   * boot to sweep orphaned (exited-while-up, unpersisted) sessions whose dead
+   * pane would otherwise linger. Only meaningful when `caps.survivesDaemonRestart`. */
+  listSessions?(): string[];
   /** Delivers `text` to a session addressed by its backend-native id (tmux
    * `#{session_id}`, i.e. `BackendSession.nativeId`) and SUBMITS it (trailing
    * Enter), fully detached. Multiline or long text rides a bracketed-paste

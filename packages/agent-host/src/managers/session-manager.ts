@@ -391,6 +391,7 @@ export class SessionManager {
       const keep = new Set(persisted.map((e) => e.backendSessionId));
       this.sweepOrphanExitFiles(keep);
       this.sweepOrphanTranscriptFiles(keep);
+      this.sweepOrphanSessions(keep);
     }
     if (persisted.length === 0) return;
 
@@ -403,7 +404,6 @@ export class SessionManager {
       const leftoverCode = this.readLeftoverExit(entry.backendSessionId);
       if (leftoverCode !== undefined) {
         this.registerExited(entry, leftoverCode);
-        this.driver.killSession?.(entry.backendSessionId);
         fs.rm(tmuxExitStatusFilePath(entry.backendSessionId), { force: true }, () => {});
         exited++;
         continue;
@@ -475,6 +475,18 @@ export class SessionManager {
     }
   }
 
+  /** Kills the daemon's own tmux sessions not in `keep` — orphaned dead panes
+   * from sessions that exited while the daemon was up (unpersisted, so
+   * `reconcile` won't restore them) whose `remain-on-exit` pane would otherwise
+   * linger. The session-level mirror of the file sweeps. Best-effort. */
+  private sweepOrphanSessions(keep: Set<string>): void {
+    if (!this.driver.listSessions || !this.driver.killSession) return;
+    for (const name of this.driver.listSessions()) {
+      if (keep.has(name)) continue;
+      this.driver.killSession(name);
+    }
+  }
+
   /** Seeds activity from each transcript's mtime after `reconcile()`: a session
    * that worked while the daemon was down must not boot as stale/absent. Runs
    * before the server accepts connections, so no broadcast is needed. */
@@ -537,6 +549,7 @@ export class SessionManager {
       exitWaiters: new Set(),
       cols: entry.cols ?? 80,
       rows: entry.rows ?? 24,
+      nativeId: entry.nativeId,
       backendSessionId: entry.backendSessionId,
     });
   }
@@ -639,9 +652,9 @@ export class SessionManager {
 
   /** Records a tmux session's *real* exit code, sourced from the `pane-died`
    * hook (keyed by tmux session NAME). Record-once via `finalizeExit`; then
-   * reaps the dead-but-lingering pane (`remain-on-exit on`) and unlinks the
-   * exit file. Unknown or already-exited names just clear the file, which
-   * tolerates the kill-session ↔ hook race and orphan files. */
+   * detaches our attach client but KEEPS the dead pane (`remain-on-exit on`) so
+   * the session stays respawnable — `remove()` and the boot orphan-sweep reap
+   * it. Unknown or already-exited names just clear the file. */
   applyBackendExit(backendSessionName: string, code: number | null): void {
     fs.rm(tmuxExitStatusFilePath(backendSessionName), { force: true }, () => {});
     const entry = [...this.sessions.entries()].find(
@@ -653,7 +666,7 @@ export class SessionManager {
     /** Captured before `finalizeExit` nulls it. */
     const backend = managed.session;
     this.finalizeExit(id, code);
-    backend?.kill();
+    backend?.detachClient?.();
   }
 
   /** Subscribes a client to the session and returns the accumulated scrollback. */

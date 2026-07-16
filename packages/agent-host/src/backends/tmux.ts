@@ -154,6 +154,13 @@ function toBackendSession(name: string, client: pty.IPty, nativeId?: string): Ba
         });
       } catch {}
     },
+    /** Kills only our attach-client pty; the tmux session (dead pane kept by
+     * `remain-on-exit`) survives, staying respawnable. */
+    detachClient: () => {
+      try {
+        client.kill();
+      } catch {}
+    },
     onData: (cb) => {
       const d = client.onData(cb);
       return () => d.dispose();
@@ -260,6 +267,24 @@ export const tmuxDriver: SessionBackendDriver = {
         env: CLIENT_ENV,
       });
     } catch {}
+  },
+
+  /** Names of the daemon's own live sessions (its prefix); `[]` when the private
+   * server isn't running yet. */
+  listSessions() {
+    try {
+      const out = execFileSync(
+        'tmux',
+        [...serverFlags(), 'list-sessions', '-F', '#{session_name}'],
+        { timeout: 5000, env: CLIENT_ENV, encoding: 'utf8' },
+      );
+      return out
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith(SESSION_PREFIX));
+    } catch {
+      return [];
+    }
   },
 
   /** No `-f`: by the time this is shown the private server already exists with
