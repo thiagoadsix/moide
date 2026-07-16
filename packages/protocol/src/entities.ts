@@ -1,11 +1,5 @@
 import { z } from 'zod';
 
-// ---------------------------------------------------------------------------
-// Entities — the domain schemas the wire messages are built from. Pure zod
-// (no protocol constants), so the messages/ unions and any consumer can import
-// these without pulling in the rest of the contract.
-// ---------------------------------------------------------------------------
-
 export const SessionStatusSchema = z.enum(['running', 'exited']);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
@@ -58,6 +52,12 @@ export const SessionInfoSchema = z.object({
    * value is present. Composed daemon-side from the driver's socket +
    * `backendSessionId` (see `SessionBackendDriver.externalAttachCommand`). */
   attachCommand: z.string().optional(),
+  /** Live activity state, backend/adapter-generic — same contract style as
+   * `usage`. `undefined` on pty sessions and on tmux sessions with no output yet. */
+  activity: z.enum(['working', 'idle', 'attention']).optional(),
+  /** Epoch ms of the last observed output; `undefined` under the same
+   * conditions as `activity`. */
+  lastOutputAt: z.number().optional(),
 });
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
@@ -259,7 +259,7 @@ export const GitSettingsSchema = z.object({
 export type GitSettings = z.infer<typeof GitSettingsSchema>;
 
 export const OnboardingSettingsSchema = z.object({
-  // tour id -> highest tour definition version the user completed or skipped
+  /** Tour id -> highest tour definition version the user completed or skipped. */
   completedTours: z.record(z.string(), z.number()),
 });
 export type OnboardingSettings = z.infer<typeof OnboardingSettingsSchema>;
