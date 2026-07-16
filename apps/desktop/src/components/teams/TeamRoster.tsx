@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
+import { ScrollText, Users } from 'lucide-react';
 import type {
   AdapterInfo,
   ContextIndicatorSettings,
@@ -8,13 +8,16 @@ import type {
   TeamMemberInfo,
   WorkspaceInfo,
 } from '@moide/protocol';
+import type { TranscriptTail } from '../../App';
 import { useI18n } from '../../i18n/I18nProvider';
 import { numVal } from '../../lib/usage';
 import { cn } from '../../lib/utils';
 import { UsageRing } from '../glyphs';
 import { railToneClass } from '../Sidebar';
 import { Badge } from '../ui/badge';
+import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
+import { ActivityDrawer } from './ActivityDrawer';
 import { CopyAttachButton } from './CopyAttachButton';
 import { ROLE_ICONS } from './role-icons';
 
@@ -50,6 +53,11 @@ interface TeamRosterProps {
   workspaces: WorkspaceInfo[];
   adapters: AdapterInfo[];
   contextIndicator: ContextIndicatorSettings;
+  /** Which backend the daemon booted with — transcripts are a tmux feature
+   * that outlives exited members, so the activity-drawer affordance is gated
+   * on this (plus the session record existing), not on per-session signals
+   * like `activity`, which say nothing once the process is gone. */
+  backend: 'pty' | 'tmux' | null;
   onSelectSession(sessionId: string): void;
   /** Removes this (ended) team's record and its exited member sessions — the
    * worktree is untouched and goes back to the Sessions tab. */
@@ -58,6 +66,10 @@ interface TeamRosterProps {
    * capture (pty, dead session) and `null` when the daemon is unreachable;
    * both mean "no thumbnail". Must be referentially stable. */
   onFetchPreview(sessionId: string): Promise<string | null>;
+  /** `session.transcript` round trip — resolves `text: ''` when no
+   * transcript exists (pty) and `null` when the daemon is unreachable. Must
+   * be referentially stable. */
+  onFetchTranscript(sessionId: string): Promise<TranscriptTail | null>;
 }
 
 export function TeamRoster({
@@ -66,9 +78,11 @@ export function TeamRoster({
   workspaces,
   adapters,
   contextIndicator,
+  backend,
   onSelectSession,
   onRemoveTeam,
   onFetchPreview,
+  onFetchTranscript,
 }: TeamRosterProps) {
   const { t } = useI18n();
   const ended = team.status === 'ended';
@@ -88,6 +102,27 @@ export function TeamRoster({
     setCopiedAttachMemberId(memberId);
     if (copiedAttachTimer.current) clearTimeout(copiedAttachTimer.current);
     copiedAttachTimer.current = setTimeout(() => setCopiedAttachMemberId(null), 1500);
+  };
+
+  /** Which member's activity drawer is showing — closing flips `open` but
+   * keeps the member id, so the sheet stays mounted through its exit
+   * animation instead of vanishing mid-slide. */
+  const [activityDrawer, setActivityDrawer] = useState<{
+    memberId: string;
+    open: boolean;
+  } | null>(null);
+
+  const memberStatusText = (member: TeamMemberInfo, session: SessionInfo | undefined) => {
+    const exitCode = session?.exitCode ?? null;
+    return member.spawnStatus === 'failed-to-start'
+      ? t('teams.member.failedToStart')
+      : session === undefined
+        ? t('teams.roster.sessionRemoved')
+        : session.status === 'running'
+          ? t('session.status.running')
+          : exitCode !== null && exitCode !== 0
+            ? t('teams.roster.exitedWithCode', { code: exitCode })
+            : t('session.status.exited');
   };
 
   /** sessionId → last captured pane text, `''` after an empty reply (backend
@@ -145,16 +180,7 @@ export function TeamRoster({
         ? numVal(session.usage.ctxUsedPercent)
         : undefined;
 
-    const statusText =
-      member.spawnStatus === 'failed-to-start'
-        ? t('teams.member.failedToStart')
-        : session === undefined
-          ? t('teams.roster.sessionRemoved')
-          : running
-            ? t('session.status.running')
-            : exitCode !== null && exitCode !== 0
-              ? t('teams.roster.exitedWithCode', { code: exitCode })
-              : t('session.status.exited');
+    const statusText = memberStatusText(member, session);
 
     const previewSupported =
       session !== undefined && running && session.activity !== undefined;
@@ -209,6 +235,19 @@ export function TeamRoster({
               onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
             />
           ) : null}
+          {session !== undefined && backend === 'tmux' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="relative flex-none cursor-pointer text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+              aria-label={t('teams.roster.activity.open')}
+              title={t('teams.roster.activity.open')}
+              onClick={() => setActivityDrawer({ memberId: member.id, open: true })}
+            >
+              <ScrollText size={12} aria-hidden />
+            </Button>
+          ) : null}
           {session?.lastOutputAt !== undefined ? (
             <span
               className="flex-none font-mono text-[10px] text-muted-foreground"
@@ -247,6 +286,13 @@ export function TeamRoster({
       </li>
     );
   };
+
+  const drawerMember = activityDrawer
+    ? team.members.find((m) => m.id === activityDrawer.memberId)
+    : undefined;
+  const drawerSession = drawerMember
+    ? sessions.find((s) => s.id === drawerMember.sessionId)
+    : undefined;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -299,6 +345,25 @@ export function TeamRoster({
           {team.members.map((member) => renderMemberRow(member))}
         </ul>
       )}
+      {drawerMember ? (
+        <ActivityDrawer
+          key={drawerMember.id}
+          open={activityDrawer?.open === true}
+          memberName={drawerMember.name}
+          role={drawerMember.role}
+          session={drawerSession}
+          statusText={memberStatusText(drawerMember, drawerSession)}
+          lastActivityText={
+            drawerSession?.lastOutputAt !== undefined
+              ? formatCompactAge(drawerSession.lastOutputAt, Date.now())
+              : null
+          }
+          onOpenChange={(nextOpen) =>
+            setActivityDrawer((prev) => (prev ? { ...prev, open: nextOpen } : prev))
+          }
+          onFetchTranscript={onFetchTranscript}
+        />
+      ) : null}
     </div>
   );
 }

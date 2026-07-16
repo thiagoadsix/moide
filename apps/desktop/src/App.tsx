@@ -123,6 +123,14 @@ export interface SuggestTeamResult {
   params?: Record<string, string>;
 }
 
+/** Resolved tail of `session.transcript` — `text: ''` when the backend keeps
+ * no transcript for the session (pty), `truncated` when the file was longer
+ * than the returned tail. */
+export interface TranscriptTail {
+  text: string;
+  truncated: boolean;
+}
+
 /** Replace-or-append by id. `team.updated` can legitimately arrive for a team
  * this client has never seen — on partial creation failure the daemon sends
  * NO `team.created`, only `team.updated` broadcasts as members come up plus a
@@ -156,6 +164,10 @@ export default function App() {
    * resolved by `session.preview.result`, or with `null` on disconnect or a
    * typed `error`, so the roster's poll loop never hangs on a lost reply. */
   const pendingPreviews = useRef(new Map<string, (text: string | null) => void>());
+  /** Same pattern, for the activity drawer's `session.transcript` fetch —
+   * resolved by `session.transcript.result`, or with `null` on disconnect or
+   * a typed `error`, so the drawer never hangs on a lost reply. */
+  const pendingTranscripts = useRef(new Map<string, (tail: TranscriptTail | null) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -258,6 +270,12 @@ export default function App() {
         }
         pendingPreviews.current.clear();
       }
+      if (state === 'disconnected' && pendingTranscripts.current.size > 0) {
+        for (const resolve of pendingTranscripts.current.values()) {
+          resolve(null);
+        }
+        pendingTranscripts.current.clear();
+      }
     });
     const offMessage = client.onMessage((msg) => {
       switch (msg.type) {
@@ -338,6 +356,14 @@ export default function App() {
           }
           break;
         }
+        case 'session.transcript.result': {
+          const resolve = pendingTranscripts.current.get(msg.requestId);
+          if (resolve) {
+            pendingTranscripts.current.delete(msg.requestId);
+            resolve({ text: msg.text, truncated: msg.truncated });
+          }
+          break;
+        }
         case 'workspace.updated':
           setWorkspaces((prev) =>
             prev.map((w) => (w.id === msg.workspace.id ? msg.workspace : w)),
@@ -414,15 +440,24 @@ export default function App() {
           setSettings(msg.settings);
           break;
         case 'error': {
-          /** Preview polling is background chatter — a typed error just
-           * resolves the pending fetch as absent, without raising the
-           * user-facing error banner the other flows below rely on. */
+          /** Preview polling and transcript fetches are background chatter —
+           * a typed error just resolves the pending fetch as absent, without
+           * raising the user-facing error banner the other flows below rely
+           * on. */
           const resolvePreview = msg.requestId
             ? pendingPreviews.current.get(msg.requestId)
             : undefined;
           if (resolvePreview && msg.requestId) {
             pendingPreviews.current.delete(msg.requestId);
             resolvePreview(null);
+            break;
+          }
+          const resolveTranscript = msg.requestId
+            ? pendingTranscripts.current.get(msg.requestId)
+            : undefined;
+          if (resolveTranscript && msg.requestId) {
+            pendingTranscripts.current.delete(msg.requestId);
+            resolveTranscript(null);
             break;
           }
           setLastError(msg.message);
@@ -622,6 +657,24 @@ export default function App() {
         pendingPreviews.current.set(requestId, resolve);
       });
       client.send({ type: 'session.preview', requestId, sessionId });
+      return promise;
+    },
+    [client],
+  );
+
+  /** `session.transcript` round trip for the member activity drawer —
+   * resolves with the ANSI-stripped tail (`text: ''` when no transcript
+   * exists: pty backend, file gone) or `null` when the daemon is unreachable
+   * or replied a typed error. Stable identity (`useCallback`) so the
+   * drawer's refetch effect isn't re-armed on unrelated re-renders. */
+  const fetchSessionTranscript = useCallback(
+    (sessionId: string, maxBytes?: number): Promise<TranscriptTail | null> => {
+      if (client.state !== 'connected') return Promise.resolve(null);
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<TranscriptTail | null>((resolve) => {
+        pendingTranscripts.current.set(requestId, resolve);
+      });
+      client.send({ type: 'session.transcript', requestId, sessionId, maxBytes });
       return promise;
     },
     [client],
@@ -864,9 +917,11 @@ export default function App() {
                 workspaces={workspaces}
                 adapters={adapters}
                 contextIndicator={settings.contextIndicator}
+                backend={backend}
                 onSelectSession={selectSession}
                 onRemoveTeam={removeTeam}
                 onFetchPreview={fetchSessionPreview}
+                onFetchTranscript={fetchSessionTranscript}
               />
             ) : (
               <PaneView
