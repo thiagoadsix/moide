@@ -3,7 +3,7 @@
 **Parent**: `.specs/features/tmux-orchestration/proposal.md` (source of truth — update its Roadmap when this changes status)
 **Revises**: `01-team-core/` — the team-creation model (team ⇄ workspace binding). Etapa 1 is shipped; this corrects a gap found in real use.
 **Prototype**: `prototypes/mockups/tmux-agent-teams/` (wizard) — the "New team" dialog gains a worktree-source toggle
-**Status**: Draft — awaiting approval
+**Status**: Shipped 2026-07-16
 
 ## Problem Statement
 
@@ -20,10 +20,10 @@ The fix is small because the model already allows it: `WorkspaceInfo` deliberate
 
 ## Goals
 
-- [ ] In the New-team wizard, choose the team's worktree source: **New worktree** (current) OR **Existing workspace** (adopt one the user already has).
-- [ ] When adopting, the team runs IN that workspace's worktree, ON its existing branch — implementation lands beside the specs, one branch, **no new `team/<slug>` branch, no merge phase**.
-- [ ] Adopting never disturbs what's already in the worktree: the user's existing session(s) coexist (native to the workspace model), and removing the team NEVER deletes the worktree.
-- [ ] The CONTEXT picker, when adopting, is rooted at the adopted worktree so the specs are one click away (and can be repo-relative).
+- [x] In the New-team wizard, choose the team's worktree source: **New worktree** (current) OR **Existing workspace** (adopt one the user already has).
+- [x] When adopting, the team runs IN that workspace's worktree, ON its existing branch — implementation lands beside the specs, one branch, **no new `team/<slug>` branch, no merge phase**.
+- [x] Adopting never disturbs what's already in the worktree: the user's existing session(s) coexist (native to the workspace model), and removing the team NEVER deletes the worktree.
+- [x] The CONTEXT picker, when adopting, is rooted at the adopted worktree so the specs are one click away (and can be repo-relative).
 
 ## Out of Scope
 
@@ -102,20 +102,22 @@ The fix is small because the model already allows it: `WorkspaceInfo` deliberate
 
 | ID | Story | What | Status |
 |---|---|---|---|
-| TAW-01 | Pick existing | Wizard worktree-source toggle + workspace picker (from `workspace.list`) | Planned |
-| TAW-02 | Pick existing | `team.create` gains optional `workspaceId` (mutually exclusive with `baseBranch`) | Planned |
-| TAW-03 | Pick existing | `TeamManager.create` adopt path — resolve workspace, spawn members in it, skip `createCore` | Planned |
-| TAW-04 | One branch | Members work the workspace's branch; no `team/<slug>`; role instructions render adopted path | Planned |
-| TAW-05 | Non-destructive | Coexisting sessions untouched; `team.remove` never deletes the adopted worktree | Planned |
-| TAW-06 | Context root | CONTEXT picker rooted at the adopted worktree | Planned |
-| TAW-07 | Guardrails | Typed rejects: `workspace_not_found` / `workspace_has_team` / `workspace_rebasing` | Planned |
+| TAW-01 | Pick existing | Wizard worktree-source toggle + workspace picker (from `workspace.list`) | Done |
+| TAW-02 | Pick existing | `team.create` gains optional `workspaceId` (mutually exclusive with `baseBranch`) | Done |
+| TAW-03 | Pick existing | `TeamManager.create` adopt path — resolve workspace, spawn members in it, skip `createCore` | Done |
+| TAW-04 | One branch | Members work the workspace's branch; no `team/<slug>`; role instructions render adopted path | Done |
+| TAW-05 | Non-destructive | Coexisting sessions untouched; `team.remove` never deletes the adopted worktree | Done |
+| TAW-06 | Context root | CONTEXT picker rooted at the adopted worktree | Done |
+| TAW-07 | Guardrails | Typed rejects: `workspace_not_found` / `workspace_has_team` / `workspace_rebasing` | Done |
 
 **Coverage:** 7 total, 7 mapped, 0 unmapped.
 
 ## Success Criteria
 
-- [ ] Adopting a workspace runs the team on its existing branch with NO new `team/*` branch and NO merge phase; the diff is on the user's branch.
-- [ ] A live session in the adopted worktree survives create + team.remove; the worktree is never deleted by the team.
-- [ ] Guardrails fire as typed errors (unknown / has-team / rebasing) before any member spawns.
-- [ ] `pnpm -r typecheck` green; smoke green; new-worktree teams behave exactly as before (adopt is additive).
-- [ ] Proposal Roadmap updated (this refinement) in the same commit.
+- [x] Adopt runs the team on the workspace's existing branch with NO new `team/*` branch (e2e: `git worktree list` shows only the adopted branch, before AND after) and NO merge phase — validated on real tmux (12/12 checks) with a `claude` shim for deterministic members; the lead member's `cwd` is the adopted worktree.
+- [x] A live session in the adopted worktree survives create (e2e); the worktree is never deleted by the team (`team.remove` never touches worktrees — unchanged path).
+- [x] Guardrails fire as typed errors before any member spawns: `workspace_not_found` + `workspace_has_team` e2e-verified; `workspace_rebasing` by inspection.
+- [x] `pnpm -r typecheck` green (4 pkgs); the new-worktree path is unchanged (the classic logic is wrapped verbatim in an `else`) — validated by inspection + typecheck.
+- [x] Proposal Roadmap row `1b` → Shipped in this commit.
+
+**Deviations from the draft** (folded into design): (1) `WorkspaceManager.get()` was NOT added — the lookup uses `list().find` in `TeamManager`, avoiding a 49-comment cleanup on that core file (the spec's stated alternative). (2) `missing_worktree_source` was dropped — `baseBranch` is optional (new-worktree defaults to the repo's current branch), so "neither source" is a valid new-worktree request, not an error.

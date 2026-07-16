@@ -2,7 +2,7 @@
 
 **Spec**: `.specs/features/tmux-orchestration/team-adopt-workspace/spec.md`
 **Design**: `.specs/features/tmux-orchestration/team-adopt-workspace/design.md`
-**Status**: Draft — awaiting approval
+**Status**: Shipped 2026-07-16 — T1–T6 landed (see git log). T2 folded into T3 (`list().find`, no `WorkspaceManager.get`); `missing_worktree_source` dropped (baseBranch optional). Validated: 12/12 adopt e2e on real tmux + full typecheck.
 
 ## Testing posture (inherited)
 

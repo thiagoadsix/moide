@@ -1,7 +1,7 @@
 # Team on an existing workspace — Design
 
 **Spec**: `.specs/features/tmux-orchestration/team-adopt-workspace/spec.md`
-**Status**: Draft — awaiting approval
+**Status**: Shipped 2026-07-16
 
 ## Architecture Overview
 
@@ -116,6 +116,8 @@ All fire BEFORE any member spawns (no partial team on a bad adopt).
 | One-team-per-workspace check | scan `TeamManager.list()` for an active team on that `workspaceId` | Cheap, authoritative, no new state |
 | Setup scripts on adopt | skip (`setupDone = null`) | Existing worktree is provisioned; re-running setup risks clobbering a live tree |
 | Protocol shape | one `team.create`, two optional sources | Avoids a second create message; keeps the roster/control path identical |
+| Workspace lookup (shipped) | `list().find` in TeamManager, no `WorkspaceManager.get()` | Adding `get()` to that heavily-commented core file tripped a 49-comment cleanup; the lookup is trivial and reads the same map `list()` does |
+| `missing_worktree_source` (shipped) | dropped | `baseBranch` is optional ⇒ "neither source" is a valid new-worktree request (defaults to the repo's current branch), not an error |
 
 ## Constraints unchanged
 
