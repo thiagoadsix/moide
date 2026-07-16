@@ -14,11 +14,16 @@ import { cn } from '../../lib/utils';
 import { UsageRing } from '../glyphs';
 import { railToneClass } from '../Sidebar';
 import { Badge } from '../ui/badge';
+import { Skeleton } from '../ui/skeleton';
 import { CopyAttachButton } from './CopyAttachButton';
 import { ROLE_ICONS } from './role-icons';
 
 const metaBadgeClass =
   'flex-none rounded-[4px] bg-card px-1 py-px font-mono text-[10px] text-muted-foreground';
+
+/** Roster thumbnail pull cadence — thumbnails are client-driven
+ * request/reply only; the daemon never pushes previews. */
+const PREVIEW_REFRESH_MS = 3000;
 
 const rowRailClass = (running: boolean, failed: boolean, activity?: SessionInfo['activity']) =>
   cn(
@@ -49,6 +54,10 @@ interface TeamRosterProps {
   /** Removes this (ended) team's record and its exited member sessions — the
    * worktree is untouched and goes back to the Sessions tab. */
   onRemoveTeam(teamId: string): void;
+  /** `session.preview` round trip — resolves `''` when the backend can't
+   * capture (pty, dead session) and `null` when the daemon is unreachable;
+   * both mean "no thumbnail". Must be referentially stable. */
+  onFetchPreview(sessionId: string): Promise<string | null>;
 }
 
 export function TeamRoster({
@@ -59,6 +68,7 @@ export function TeamRoster({
   contextIndicator,
   onSelectSession,
   onRemoveTeam,
+  onFetchPreview,
 }: TeamRosterProps) {
   const { t } = useI18n();
   const ended = team.status === 'ended';
@@ -79,6 +89,49 @@ export function TeamRoster({
     if (copiedAttachTimer.current) clearTimeout(copiedAttachTimer.current);
     copiedAttachTimer.current = setTimeout(() => setCopiedAttachMemberId(null), 1500);
   };
+
+  /** sessionId → last captured pane text, `''` after an empty reply (backend
+   * can't capture → thumbnail hidden), absent until the first reply lands
+   * (skeleton). Trimmed of trailing whitespace at write time. */
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+
+  /** Only running sessions that advertise `activity` (a tmux-transcript
+   * capability signal, absent on pty) are polled — pty and exited member
+   * cards stay exactly as before, with no requests issued for them. */
+  const previewableKey = team.members
+    .map((member) => sessions.find((s) => s.id === member.sessionId))
+    .filter(
+      (s): s is SessionInfo =>
+        s !== undefined && s.status === 'running' && s.activity !== undefined,
+    )
+    .map((s) => s.id)
+    .join('\n');
+
+  useEffect(() => {
+    if (previewableKey === '') return;
+    let cancelled = false;
+    const inFlight = new Set<string>();
+    const tick = () => {
+      for (const sessionId of previewableKey.split('\n')) {
+        if (inFlight.has(sessionId)) continue;
+        inFlight.add(sessionId);
+        void onFetchPreview(sessionId).then((text) => {
+          inFlight.delete(sessionId);
+          if (cancelled || text === null) return;
+          const trimmed = text.replace(/\s+$/, '');
+          setPreviews((prev) =>
+            prev[sessionId] === trimmed ? prev : { ...prev, [sessionId]: trimmed },
+          );
+        });
+      }
+    };
+    tick();
+    const timer = setInterval(tick, PREVIEW_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [onFetchPreview, previewableKey]);
 
   const renderMemberRow = (member: TeamMemberInfo) => {
     const session = sessions.find((s) => s.id === member.sessionId);
@@ -103,73 +156,94 @@ export function TeamRoster({
               ? t('teams.roster.exitedWithCode', { code: exitCode })
               : t('session.status.exited');
 
+    const previewSupported =
+      session !== undefined && running && session.activity !== undefined;
+    const previewText = previewSupported && session ? previews[session.id] : undefined;
+
     return (
       <li
         key={member.id}
         className={cn(
-          'group/row flex min-w-0 items-center gap-2.5 px-4 py-2.5',
+          'group/row flex min-w-0 flex-col gap-2 px-4 py-2.5',
           rowRailClass(running, failed, session?.activity),
           'transition-colors duration-150 ease-out',
           session && 'hover:bg-card',
         )}
       >
-        {session ? (
-          <button
-            type="button"
-            className="min-w-0 cursor-pointer truncate text-left text-[12.5px] font-semibold text-foreground after:absolute after:inset-0 after:content-['']"
-            onClick={() => onSelectSession(session.id)}
-          >
-            {member.name}
-          </button>
-        ) : (
-          <span className="min-w-0 truncate text-[12.5px] font-semibold text-foreground">
-            {member.name}
-          </span>
-        )}
-        <span
-          className="flex flex-none items-center gap-1 font-mono text-[10px] text-muted-foreground"
-        >
-          <RoleIcon size={11} aria-hidden />
-          {t(`teams.member.role.${member.role}`)}
-        </span>
-        <span
-          className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground"
-          title={session?.title}
-        >
-          {session?.title ?? ''}
-        </span>
-        {usedPct !== undefined ? <UsageRing pct={usedPct} /> : null}
-        {session ? (
-          <span className="flex-none font-mono text-[10px] text-muted-foreground">
-            {adapters.find((a) => a.id === session.adapterId)?.label ?? session.adapterId}
-          </span>
-        ) : null}
-        {session?.attachCommand ? (
-          <CopyAttachButton
-            copied={copiedAttachMemberId === member.id}
-            command={session.attachCommand}
-            onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
-          />
-        ) : null}
-        {session?.lastOutputAt !== undefined ? (
-          <span
-            className="flex-none font-mono text-[10px] text-muted-foreground"
-            title={t('teams.roster.lastActivity.title')}
-          >
-            {t('teams.roster.lastActivity', {
-              time: formatCompactAge(session.lastOutputAt, Date.now()),
-            })}
-          </span>
-        ) : null}
-        <span
-          className={cn(
-            'w-28 flex-none truncate text-right font-mono text-[10.5px]',
-            failed ? 'text-destructive' : 'text-muted-foreground',
+        <div className="flex min-w-0 items-center gap-2.5">
+          {session ? (
+            <button
+              type="button"
+              className="min-w-0 cursor-pointer truncate text-left text-[12.5px] font-semibold text-foreground after:absolute after:inset-0 after:content-['']"
+              onClick={() => onSelectSession(session.id)}
+            >
+              {member.name}
+            </button>
+          ) : (
+            <span className="min-w-0 truncate text-[12.5px] font-semibold text-foreground">
+              {member.name}
+            </span>
           )}
-          title={statusText}
-        >
-          {statusText}
-        </span>
+          <span
+            className="flex flex-none items-center gap-1 font-mono text-[10px] text-muted-foreground"
+          >
+            <RoleIcon size={11} aria-hidden />
+            {t(`teams.member.role.${member.role}`)}
+          </span>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground"
+            title={session?.title}
+          >
+            {session?.title ?? ''}
+          </span>
+          {usedPct !== undefined ? <UsageRing pct={usedPct} /> : null}
+          {session ? (
+            <span className="flex-none font-mono text-[10px] text-muted-foreground">
+              {adapters.find((a) => a.id === session.adapterId)?.label ?? session.adapterId}
+            </span>
+          ) : null}
+          {session?.attachCommand ? (
+            <CopyAttachButton
+              copied={copiedAttachMemberId === member.id}
+              command={session.attachCommand}
+              onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
+            />
+          ) : null}
+          {session?.lastOutputAt !== undefined ? (
+            <span
+              className="flex-none font-mono text-[10px] text-muted-foreground"
+              title={t('teams.roster.lastActivity.title')}
+            >
+              {t('teams.roster.lastActivity', {
+                time: formatCompactAge(session.lastOutputAt, Date.now()),
+              })}
+            </span>
+          ) : null}
+          <span
+            className={cn(
+              'w-28 flex-none truncate text-right font-mono text-[10.5px]',
+              failed ? 'text-destructive' : 'text-muted-foreground',
+            )}
+            title={statusText}
+          >
+            {statusText}
+          </span>
+        </div>
+        {previewSupported ? (
+          previewText === undefined ? (
+            <Skeleton className="h-24 w-full rounded-[4px]" />
+          ) : previewText === '' ? null : (
+            <div
+              role="img"
+              aria-label={t('teams.roster.preview')}
+              className="pointer-events-none flex h-24 flex-col justify-end overflow-hidden rounded-[4px] border border-border bg-background px-2 py-1.5"
+            >
+              <pre className="m-0 font-mono text-[9.5px] leading-[1.5] whitespace-pre text-muted-foreground">
+                {previewText}
+              </pre>
+            </div>
+          )
+        ) : null}
       </li>
     );
   };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdapterInfo,
   AppSettings,
@@ -152,6 +152,10 @@ export default function App() {
   /** Same pattern, for the wizard's `team.suggest` round trip — resolved by
    * `team.suggestion` or a typed `error` carrying the same requestId. */
   const pendingTeamSuggests = useRef(new Map<string, (result: SuggestTeamResult) => void>());
+  /** Same pattern, for the roster thumbnails' `session.preview` polling —
+   * resolved by `session.preview.result`, or with `null` on disconnect or a
+   * typed `error`, so the roster's poll loop never hangs on a lost reply. */
+  const pendingPreviews = useRef(new Map<string, (text: string | null) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -248,6 +252,12 @@ export default function App() {
         }
         pendingTeamSuggests.current.clear();
       }
+      if (state === 'disconnected' && pendingPreviews.current.size > 0) {
+        for (const resolve of pendingPreviews.current.values()) {
+          resolve(null);
+        }
+        pendingPreviews.current.clear();
+      }
     });
     const offMessage = client.onMessage((msg) => {
       switch (msg.type) {
@@ -317,6 +327,14 @@ export default function App() {
           if (resolve) {
             pendingDropFiles.current.delete(msg.requestId);
             resolve(msg.path);
+          }
+          break;
+        }
+        case 'session.preview.result': {
+          const resolve = pendingPreviews.current.get(msg.requestId);
+          if (resolve) {
+            pendingPreviews.current.delete(msg.requestId);
+            resolve(msg.text);
           }
           break;
         }
@@ -396,6 +414,17 @@ export default function App() {
           setSettings(msg.settings);
           break;
         case 'error': {
+          /** Preview polling is background chatter — a typed error just
+           * resolves the pending fetch as absent, without raising the
+           * user-facing error banner the other flows below rely on. */
+          const resolvePreview = msg.requestId
+            ? pendingPreviews.current.get(msg.requestId)
+            : undefined;
+          if (resolvePreview && msg.requestId) {
+            pendingPreviews.current.delete(msg.requestId);
+            resolvePreview(null);
+            break;
+          }
           setLastError(msg.message);
           setLastErrorCode(msg.code);
           setLastErrorParams(msg.params);
@@ -579,6 +608,24 @@ export default function App() {
   const removeTeam = (teamId: string) => {
     client.send({ type: 'team.remove', teamId });
   };
+
+  /** `session.preview` round trip for the roster thumbnails — resolves with
+   * the plain-text pane snapshot (`''` when the backend can't capture: pty,
+   * dead session, transcripts unavailable) or `null` when the daemon is
+   * unreachable or replied a typed error. Stable identity (`useCallback`) so
+   * the roster's polling interval isn't re-created on unrelated re-renders. */
+  const fetchSessionPreview = useCallback(
+    (sessionId: string): Promise<string | null> => {
+      if (client.state !== 'connected') return Promise.resolve(null);
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<string | null>((resolve) => {
+        pendingPreviews.current.set(requestId, resolve);
+      });
+      client.send({ type: 'session.preview', requestId, sessionId });
+      return promise;
+    },
+    [client],
+  );
 
   /** Asks the daemon which setup scripts would run for `repoPath` — the
    * create dialog calls this as the user settles on a repo, and the reply
@@ -819,6 +866,7 @@ export default function App() {
                 contextIndicator={settings.contextIndicator}
                 onSelectSession={selectSession}
                 onRemoveTeam={removeTeam}
+                onFetchPreview={fetchSessionPreview}
               />
             ) : (
               <PaneView
