@@ -13,7 +13,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 |---|---|---|---|---|
 | 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | ✅ Shipped 2026-07-15 ([tasks](01-team-core/tasks.md)) |
 | 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | ✅ Shipped 2026-07-16 ([tasks](02-observability/tasks.md)) |
-| 3 · Control | `03-control/` | send to one · broadcast · interrupt · respawn from the UI | 1 | — |
+| 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | 📋 Spec + design + tasks draft — awaiting approval |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
 | 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
 | 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
@@ -43,10 +43,10 @@ non-navigable on external attach; per-member sessions reuse the driver unchanged
 
 | Need | tmux primitive | Unlocks |
 |---|---|---|
-| Spawn / topology | `new-session`, `new-window`, `split-window`, `respawn-pane -k` | dynamic team layout; restart a dead agent in place, keeping history |
-| Send input to ONE agent | `send-keys -t <pane>` (use `-l` literal + separate `Enter`) | per-agent chat box; interrupt with `C-c`/`Escape` |
-| Broadcast to ALL agents | `synchronize-panes on` or fan-out `send-keys` | "team, stop and rebase on main" |
-| **Live: what IS being done** | `pipe-pane -o 'cat >> log'` | full raw transcript stream per pane, poll-free — the observability backbone |
+| Spawn / topology | `new-session`, `new-window`, `split-window`, `respawn-pane -k` | dynamic team layout; restart a dead agent in place — NO command arg re-runs the ORIGINAL argv with the session env re-merged, scrollback kept (etapa-3 research) |
+| Send input to ONE agent | `send-keys -t <pane>` (`-l` literal + separate `Enter`; `paste-buffer -p` for multiline/large) | per-agent chat box; interrupt with adapter bytes (`send-keys -H`) |
+| Broadcast to ALL agents | daemon-side fan-out of `send-keys`/`paste-buffer` per member | "team, stop and rebase on main" — `synchronize-panes` is a WINDOW option, inapplicable across our per-member sessions (etapa-3 research) |
+| **Live: what IS being done** | `pipe-pane 'cat >> log'` (stop-then-start; `-o` banned) | full raw transcript stream per pane, poll-free — the observability backbone |
 | Agent state: working/idle/waiting | `monitor-activity`, `monitor-silence <s>` + `alert-activity`/`alert-silence` hooks | status badge without scraping the screen |
 | On-demand view w/o attaching | `capture-pane -p -e -J -S -` | live thumbnail/preview of every agent in a grid |
 | Structured state | `display-message -p -F '#{...}'` | `pane_current_command`, `pane_pid`, `pane_title` (OSC task), `pane_dead_status` (real exit), `pane_in_mode` |
@@ -184,8 +184,19 @@ and detects, it appears in every picker automatically.
 - **`pipe-pane -o` is a TOGGLE** (wiki: "starting if it is not already started, otherwise
   stopping it") — a pipe armed before a daemon restart survives it, so `-o` on re-arm would turn
   the transcript OFF. Arm/re-arm is always stop-then-start (bare `pipe-pane`, then the start form).
-- `pipe-pane -I` exists as an alternative input-injection path (writes to the pane as if typed);
-  `send-keys -H` sends keys as hex (control chars without key-name games).
+- **`pipe-pane -I` is BANNED for input injection** (etapa-3 research): "a pane may only be
+  connected to one command at a time, any existing pipe is closed" — arming `-I` would silently
+  kill the transcript pipe. Injection is always `send-keys`/`paste-buffer`. `send-keys -H` sends
+  raw hex bytes (control chars without key-name games) — the interrupt path.
+- **Dead-pane ordering law**: tmux ≥3.3 rejects `pipe-pane` and ≥3.4 rejects `paste-buffer` on a
+  dead pane — any flow touching a dead member goes respawn → re-arm pipe → paste, in that order.
+  (The pipe itself survives death AND respawn — source-verified — so the re-arm is belt-and-braces.)
+- **`paste-buffer -p` always**: bracket codes are inserted "if the application has requested
+  bracketed paste mode" — conditional, so it's atomic-paste for TUIs (multiline = ONE message)
+  and a harmless no-op for plain shells. Use unique NAMED buffers (`-b`, exempt from
+  buffer-limit, paste doesn't consume) + `delete-buffer`; NEVER `-w` (OSC-52 clipboard leak).
+- A whole `send-keys` command must fit tmux's ~16 KB imsg frame — large payloads always go via
+  `load-buffer -` (stdin) + `paste-buffer`.
 - **Never-attached sessions keep their spawn geometry** (`default-size`, 80x24 unless `-x/-y` at
   create) — `capture-pane` previews of detached members render at that size; honest, not a bug.
 - Validate the generated private tmux.conf with `source-file -n` (parse-only) in tests/doctor.
