@@ -168,6 +168,10 @@ export default function App() {
    * resolved by `session.transcript.result`, or with `null` on disconnect or
    * a typed `error`, so the drawer never hangs on a lost reply. */
   const pendingTranscripts = useRef(new Map<string, (tail: TranscriptTail | null) => void>());
+  /** Same pattern, for the drawer chat's `session.sendText` — resolved by
+   * `session.sendText.result` with the delivered-ok flag, or `false` on
+   * disconnect / a typed error. */
+  const pendingSendTexts = useRef(new Map<string, (ok: boolean) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -276,6 +280,12 @@ export default function App() {
         }
         pendingTranscripts.current.clear();
       }
+      if (state === 'disconnected' && pendingSendTexts.current.size > 0) {
+        for (const resolve of pendingSendTexts.current.values()) {
+          resolve(false);
+        }
+        pendingSendTexts.current.clear();
+      }
     });
     const offMessage = client.onMessage((msg) => {
       switch (msg.type) {
@@ -361,6 +371,14 @@ export default function App() {
           if (resolve) {
             pendingTranscripts.current.delete(msg.requestId);
             resolve({ text: msg.text, truncated: msg.truncated });
+          }
+          break;
+        }
+        case 'session.sendText.result': {
+          const resolve = pendingSendTexts.current.get(msg.requestId);
+          if (resolve) {
+            pendingSendTexts.current.delete(msg.requestId);
+            resolve(msg.ok);
           }
           break;
         }
@@ -496,6 +514,13 @@ export default function App() {
               message: msg.message,
               params: msg.params,
             });
+          }
+          const resolveSendText = msg.requestId
+            ? pendingSendTexts.current.get(msg.requestId)
+            : undefined;
+          if (resolveSendText && msg.requestId) {
+            pendingSendTexts.current.delete(msg.requestId);
+            resolveSendText(false);
           }
           break;
         }
@@ -676,6 +701,31 @@ export default function App() {
       });
       client.send({ type: 'session.transcript', requestId, sessionId, maxBytes });
       return promise;
+    },
+    [client],
+  );
+
+  /** `session.sendText` round trip for the drawer chat — resolves the
+   * delivered-ok flag (`false` on disconnect, a typed error, or a backend that
+   * couldn't take the input). Stable identity for the drawer's handlers. */
+  const sendMemberText = useCallback(
+    (sessionId: string, text: string): Promise<boolean> => {
+      if (client.state !== 'connected') return Promise.resolve(false);
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<boolean>((resolve) => {
+        pendingSendTexts.current.set(requestId, resolve);
+      });
+      client.send({ type: 'session.sendText', requestId, sessionId, text });
+      return promise;
+    },
+    [client],
+  );
+
+  /** `session.interrupt` — fire-and-forget (no reply); sends the adapter's
+   * interrupt byte sequence to a running member. */
+  const interruptMember = useCallback(
+    (sessionId: string): void => {
+      client.send({ type: 'session.interrupt', sessionId });
     },
     [client],
   );
@@ -922,6 +972,8 @@ export default function App() {
                 onRemoveTeam={removeTeam}
                 onFetchPreview={fetchSessionPreview}
                 onFetchTranscript={fetchSessionTranscript}
+                onSendText={sendMemberText}
+                onInterrupt={interruptMember}
               />
             ) : (
               <PaneView

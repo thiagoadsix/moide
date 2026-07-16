@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ScrollText, Users } from 'lucide-react';
+import { ScrollText, Square, Users } from 'lucide-react';
 import type {
   AdapterInfo,
   ContextIndicatorSettings,
@@ -75,6 +75,11 @@ interface TeamRosterProps {
    * transcript exists (pty) and `null` when the daemon is unreachable. Must
    * be referentially stable. */
   onFetchTranscript(sessionId: string): Promise<TranscriptTail | null>;
+  /** `session.sendText` round trip — resolves delivered-ok (`false` on absence
+   * or a typed error); powers the drawer chat. */
+  onSendText(sessionId: string, text: string): Promise<boolean>;
+  /** `session.interrupt` — fire-and-forget interrupt of a running member. */
+  onInterrupt(sessionId: string): void;
 }
 
 export function TeamRoster({
@@ -88,6 +93,8 @@ export function TeamRoster({
   onRemoveTeam,
   onFetchPreview,
   onFetchTranscript,
+  onSendText,
+  onInterrupt,
 }: TeamRosterProps) {
   const { t } = useI18n();
   const ended = team.status === 'ended';
@@ -260,6 +267,19 @@ export function TeamRoster({
                 command={session.attachCommand}
                 onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
               />
+            ) : null}
+            {session !== undefined && running && backend === 'tmux' ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="relative flex-none cursor-pointer text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                aria-label={t('teams.control.interrupt')}
+                title={t('teams.control.interrupt')}
+                onClick={() => onInterrupt(session.id)}
+              >
+                <Square size={12} aria-hidden />
+              </Button>
             ) : null}
             {session !== undefined && backend === 'tmux' ? (
               <Button
@@ -444,6 +464,8 @@ export function TeamRoster({
             setActivityDrawer((prev) => (prev ? { ...prev, open: nextOpen } : prev))
           }
           onFetchTranscript={onFetchTranscript}
+          onSendText={onSendText}
+          onInterrupt={onInterrupt}
         />
       ) : null}
     </div>

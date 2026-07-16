@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Square } from 'lucide-react';
 import type { SessionInfo, TeamRole } from '@moide/protocol';
 import type { TranscriptTail } from '../../App';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -7,6 +8,7 @@ import { Button } from '../ui/button';
 import { CopyIcon, type CopyIconHandle } from '../ui/icons/copy';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { Skeleton } from '../ui/skeleton';
+import { Textarea } from '../ui/textarea';
 import { ROLE_ICONS } from './role-icons';
 import { dotToneClass } from './status';
 
@@ -24,6 +26,8 @@ interface ActivityDrawerProps {
   lastActivityText: string | null;
   onOpenChange(open: boolean): void;
   onFetchTranscript(sessionId: string): Promise<TranscriptTail | null>;
+  onSendText(sessionId: string, text: string): Promise<boolean>;
+  onInterrupt(sessionId: string): void;
 }
 
 export function ActivityDrawer({
@@ -36,6 +40,8 @@ export function ActivityDrawer({
   lastActivityText,
   onOpenChange,
   onFetchTranscript,
+  onSendText,
+  onInterrupt,
 }: ActivityDrawerProps) {
   const { t } = useI18n();
   const RoleIcon = ROLE_ICONS[role];
@@ -47,6 +53,9 @@ export function ActivityDrawer({
   /** `undefined` until the first reply lands (skeleton); a `null` refetch
    * result (daemon unreachable) keeps whatever is already on screen. */
   const [tail, setTail] = useState<TranscriptTail | undefined>(undefined);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
 
   /** Fetch on open, refetch on `session.updated` transition frames (activity
    * or last-output change) — no polling while the drawer sits open. */
@@ -86,6 +95,17 @@ export function ActivityDrawer({
     copiedTimer.current = setTimeout(() => setCopied(false), 1500);
   };
 
+  const submitChat = async () => {
+    if (sessionId === undefined || sending || draft.trim() === '') return;
+    const text = draft;
+    setSending(true);
+    setSendError(false);
+    const ok = await onSendText(sessionId, text);
+    setSending(false);
+    if (ok) setDraft('');
+    else setSendError(true);
+  };
+
   const stateText =
     running && activity !== undefined ? t(`teams.drawer.state.${activity}`) : statusText;
 
@@ -122,23 +142,38 @@ export function ActivityDrawer({
             <span className="text-[10.5px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
               {t('teams.drawer.transcript')}
             </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              className="ml-auto flex-none cursor-pointer text-muted-foreground hover:text-foreground"
-              disabled={tail === undefined || tail.text === ''}
-              aria-label={copied ? t('teams.drawer.copy.copied') : t('teams.drawer.copy')}
-              title={t('teams.drawer.copy')}
-              onClick={copyTranscript}
-              onMouseEnter={() => copyIconRef.current?.startAnimation()}
-              onMouseLeave={() => copyIconRef.current?.stopAnimation()}
-            >
-              <CopyIcon ref={copyIconRef} size={12} />
-              <span aria-live="polite" className="sr-only">
-                {copied ? t('teams.drawer.copy.copied') : ''}
-              </span>
-            </Button>
+            <div className="ml-auto flex flex-none items-center gap-1">
+              {running && sessionId !== undefined ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="flex-none cursor-pointer text-muted-foreground hover:text-foreground"
+                  aria-label={t('teams.control.interrupt')}
+                  title={t('teams.control.interrupt')}
+                  onClick={() => onInterrupt(sessionId)}
+                >
+                  <Square size={12} aria-hidden />
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="flex-none cursor-pointer text-muted-foreground hover:text-foreground"
+                disabled={tail === undefined || tail.text === ''}
+                aria-label={copied ? t('teams.drawer.copy.copied') : t('teams.drawer.copy')}
+                title={t('teams.drawer.copy')}
+                onClick={copyTranscript}
+                onMouseEnter={() => copyIconRef.current?.startAnimation()}
+                onMouseLeave={() => copyIconRef.current?.stopAnimation()}
+              >
+                <CopyIcon ref={copyIconRef} size={12} />
+                <span aria-live="polite" className="sr-only">
+                  {copied ? t('teams.drawer.copy.copied') : ''}
+                </span>
+              </Button>
+            </div>
           </div>
           {tail === undefined ? (
             <Skeleton className="min-h-0 flex-1 rounded-[4px]" />
@@ -159,6 +194,45 @@ export function ActivityDrawer({
               </pre>
             </div>
           )}
+          {running && sessionId !== undefined ? (
+            <form
+              className="flex flex-none items-end gap-2 pt-0.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitChat();
+              }}
+            >
+              <Textarea
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                    event.preventDefault();
+                    void submitChat();
+                  }
+                }}
+                placeholder={t('teams.control.chat.placeholder')}
+                rows={1}
+                disabled={sending}
+                aria-invalid={sendError}
+                className="max-h-32 min-h-8 flex-1 resize-none px-2.5 py-1.5 font-mono text-[11px]"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                variant="outline"
+                className="flex-none cursor-pointer"
+                disabled={sending || draft.trim() === ''}
+              >
+                {t('teams.control.send')}
+              </Button>
+            </form>
+          ) : null}
+          {sendError ? (
+            <p className="m-0 flex-none text-[10.5px] text-destructive">
+              {t('teams.control.sendFailed')}
+            </p>
+          ) : null}
         </div>
       </SheetContent>
     </Sheet>
