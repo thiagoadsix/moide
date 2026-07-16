@@ -326,6 +326,7 @@ async function handle(
         name: msg.name,
         repoPath: msg.repoPath,
         baseBranch: msg.baseBranch,
+        workspaceId: msg.workspaceId,
         members: msg.members,
         cols: 80,
         rows: 24,
