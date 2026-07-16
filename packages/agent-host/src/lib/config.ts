@@ -185,6 +185,14 @@ export const TRANSCRIPT_TAIL_MAX = 256 * 1024;
 /** Per-file debounce coalescing fs.watch events on transcript files. */
 export const WATCH_DEBOUNCE_MS = 300;
 
+/** At/above this length, or for any multiline text, detached delivery uses the
+ * bracketed-paste buffer path instead of literal keys. */
+export const SENDTEXT_BUFFER_THRESHOLD = 500;
+
+/** Hard cap on a sendText/broadcast payload — a message channel, not a file
+ * transfer; larger payloads are rejected with a typed error. */
+export const SENDTEXT_MAX_BYTES = 32 * 1024;
+
 /**
  * Writes the daemon-owned `tmux.conf` idempotently at boot (like
  * `writeDaemonInfo`), the config referenced by `-f` on every `tmux -L` call.

@@ -106,10 +106,20 @@ export interface SessionBackendDriver {
    * recovered from a leftover exit file. Only meaningful when
    * `caps.survivesDaemonRestart`; a no-op if the session is already gone. */
   killSession?(backendSessionId: string): void;
-  /** Delivers `text` literally to a session addressed by its backend-native
-   * id (tmux `#{session_id}`, i.e. `BackendSession.nativeId`), followed by
-   * Enter — working fully detached, no client attached. Used to inject a
-   * team member's front text as its first message (spec TEAM-04). `pty`
-   * omits it: with no backend server there is nothing to address detached. */
+  /** Delivers `text` to a session addressed by its backend-native id (tmux
+   * `#{session_id}`, i.e. `BackendSession.nativeId`) and SUBMITS it (trailing
+   * Enter), fully detached. Multiline or long text rides a bracketed-paste
+   * buffer so a TUI receives ONE block, not N submitted lines; short
+   * single-line text goes literal. Callers pass already-sanitized text (see
+   * `sanitizeTextPayload`). `pty` omits it — nothing to address detached. */
   sendKeys?(target: string, text: string): Promise<void>;
+  /** Raw control bytes to a pane addressed by its backend-native id, NOT
+   * sanitized (interrupt sequences are the point). `pty` omits it — its own
+   * `write` already delivers bytes. */
+  sendBytes?(target: string, bytes: Uint8Array | string): Promise<void>;
+  /** Resurrects an EXITED session's pane in place — tmux reruns the original
+   * argv (scrollback kept), then the transcript is re-armed. Rejects if the
+   * pane is gone. Only meaningful when `caps.survivesDaemonRestart`; `pty`
+   * omits it (an exited pty process has no pane to reuse). */
+  respawn?(backendSessionId: string): Promise<void>;
 }

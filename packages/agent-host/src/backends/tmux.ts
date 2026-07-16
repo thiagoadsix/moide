@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
 import * as pty from '@lydell/node-pty';
-import { ensureTranscriptsDir, TMUX_SOCKET_NAME, transcriptFilePath, tmuxConfigPath } from '../lib/config.js';
+import {
+  ensureTranscriptsDir,
+  SENDTEXT_BUFFER_THRESHOLD,
+  TMUX_SOCKET_NAME,
+  transcriptFilePath,
+  tmuxConfigPath,
+} from '../lib/config.js';
 import type { BackendSession, SessionBackendDriver, SpawnOptions } from './types.js';
 
 const execFileP = promisify(execFile);
@@ -262,12 +268,14 @@ export const tmuxDriver: SessionBackendDriver = {
     return `tmux -L ${TMUX_SOCKET_NAME} attach -t ${backendSessionId}`;
   },
 
-  /** Long text rides a named buffer fed over stdin (argv is world-readable via
-   * `ps`), pasted bracketed; short text goes `-l` (literal — no key-name
-   * interpretation). Enter is a separate call: after `-l` it would be text. */
+  /** Long OR multiline text rides a named buffer fed over stdin (argv is
+   * world-readable via `ps`), pasted bracketed so a TUI receives one block
+   * instead of N submitted lines; short single-line text goes `-l` literal.
+   * Enter submits either way (separate call: after `-l` it would be text).
+   * Callers pass already-sanitized text (see `sanitizeTextPayload`). */
   async sendKeys(target, text) {
-    if (text.length > 500) {
-      const buf = `sendkeys-${randomUUID()}`;
+    if (text.length >= SENDTEXT_BUFFER_THRESHOLD || text.includes('\n')) {
+      const buf = `moide-send-${randomUUID()}`;
       execFileSync('tmux', [...serverFlags(), 'load-buffer', '-b', buf, '-'], {
         input: text,
         timeout: 10_000,
@@ -278,6 +286,23 @@ export const tmuxDriver: SessionBackendDriver = {
       await run(['send-keys', '-t', target, '-l', text]);
     }
     await run(['send-keys', '-t', target, 'Enter']);
+  },
+
+  /** Raw control bytes to a pane, hex-encoded per `send-keys -H` (one token per
+   * byte). Deliberately NOT sanitized — interrupt sequences are the point. */
+  async sendBytes(target, bytes) {
+    const buf = typeof bytes === 'string' ? Buffer.from(bytes, 'utf8') : Buffer.from(bytes);
+    const hex = Array.from(buf, (b) => b.toString(16).padStart(2, '0'));
+    await run(['send-keys', '-t', target, '-H', ...hex]);
+  },
+
+  /** Resurrects an EXITED pane in place: no command passed, so tmux reruns the
+   * pane's ORIGINAL argv (scrollback kept), then re-arms the name-keyed
+   * transcript — STRICTLY after respawn, since tmux rejects `pipe-pane` on a
+   * dead pane. Rejects if the pane is gone (killed / server died). */
+  async respawn(backendSessionId) {
+    await run(['respawn-pane', '-k', '-t', backendSessionId]);
+    armTranscript(backendSessionId, backendSessionId);
   },
 };
 
