@@ -21,3 +21,23 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
 tauri-plugin-dialog = "2"
+
+# Native NSOpenPanel with `showsHiddenFiles` — the dialog plugin (rfd) can't
+# list dotfiles, which is where agent context lives (.claude/, .specs/, ...).
+# Versions match tauri's own objc2 tree (see Cargo.lock).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+  "NSApplication",
+  "NSResponder",
+  "NSWindow",
+  "NSPanel",
+  "NSSavePanel",
+  "NSOpenPanel",
+] }
+objc2-foundation = { version = "0.3", features = [
+  "NSArray",
+  "NSEnumerator",
+  "NSString",
+  "NSURL",
+] }

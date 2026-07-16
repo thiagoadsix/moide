@@ -16,8 +16,7 @@ import {
   type CreateWorkspaceResult,
 } from './components/Sidebar';
 import { SidebarProvider } from './components/ui/sidebar';
-import { TeamRoster } from './components/TeamRoster';
-import { TeamWizard } from './components/TeamWizard';
+import { TeamRoster, TeamWizard } from './components/teams';
 import { TooltipProvider } from './components/ui/tooltip';
 import { PaneView, type DropZone } from './components/PaneView';
 import { TitleBar } from './components/TitleBar';
@@ -70,6 +69,9 @@ export interface CreateTeamMemberOpts {
   /** Front/task text delivered as the member's first message after spawn —
    * omitted when the wizard left it blank. */
   front?: string;
+  /** Wizard-edited role instruction (system prompt) — launches verbatim in
+   * place of the daemon-rendered default template when present. */
+  roleInstruction?: string;
 }
 
 export interface CreateTeamOpts {
@@ -87,6 +89,25 @@ export interface CreateTeamOpts {
 export interface CreateTeamResult {
   ok: boolean;
   teamId?: string;
+  code?: string;
+  message?: string;
+  params?: Record<string, string>;
+}
+
+/** Wizard-side inputs for `team.suggest` — file paths and/or links the daemon
+ * turns into a drafted composition (workers + fronts + lead briefing). */
+export interface SuggestTeamOpts {
+  repoPath: string;
+  context: string[];
+  locale?: string;
+}
+
+/** Same round-trip contract as `CreateTeamResult`: resolved by
+ * `team.suggestion` (ok, with the draft) or a typed `error`. */
+export interface SuggestTeamResult {
+  ok: boolean;
+  workers?: { name: string; front: string }[];
+  lead?: string;
   code?: string;
   message?: string;
   params?: Record<string, string>;
@@ -118,6 +139,9 @@ export default function App() {
    * round trip — resolved by `team.created` (success) or a typed `error`
    * carrying the same requestId (validation / partial-failure cases). */
   const pendingTeamCreates = useRef(new Map<string, (result: CreateTeamResult) => void>());
+  /** Same pattern, for the wizard's `team.suggest` round trip — resolved by
+   * `team.suggestion` or a typed `error` carrying the same requestId. */
+  const pendingTeamSuggests = useRef(new Map<string, (result: SuggestTeamResult) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -196,7 +220,21 @@ export default function App() {
   };
 
   useEffect(() => {
-    const offState = client.onState(setConnState);
+    const offState = client.onState((state) => {
+      setConnState(state);
+      if (state === 'disconnected' && pendingTeamCreates.current.size > 0) {
+        for (const resolve of pendingTeamCreates.current.values()) {
+          resolve({ ok: false, code: 'daemon_disconnected' });
+        }
+        pendingTeamCreates.current.clear();
+      }
+      if (state === 'disconnected' && pendingTeamSuggests.current.size > 0) {
+        for (const resolve of pendingTeamSuggests.current.values()) {
+          resolve({ ok: false, code: 'daemon_disconnected' });
+        }
+        pendingTeamSuggests.current.clear();
+      }
+    });
     const offMessage = client.onMessage((msg) => {
       switch (msg.type) {
         case 'hello':
@@ -206,9 +244,6 @@ export default function App() {
           setProjects(msg.projects);
           setSettings(msg.settings);
           setBackend(msg.backend);
-          // Re-apply tour completions the daemon never received (e.g. the tour
-          // was finished while the socket was down) — otherwise this `hello`
-          // would silently revert them to the server's older copy.
           {
             const serverDone = msg.settings.onboarding.completedTours;
             const local = locallyCompletedTours.current;
@@ -228,17 +263,12 @@ export default function App() {
             }
           }
           refreshWorkspaces();
-          // Teams aren't in `hello` — fetched on every (re)connect, same as
-          // the `workspace.list` refresh above.
           refreshTeams();
           break;
         case 'session.updated':
           setSessions((prev) => prev.map((s) => (s.id === msg.session.id ? msg.session : s)));
           break;
         case 'session.exit':
-          // A clean exit (code 0) closes the session right away instead of
-          // leaving a dead pane behind — only a non-zero/unknown exit code
-          // is worth keeping around for the user to inspect.
           if (msg.exitCode === 0) {
             client.send({ type: 'session.remove', sessionId: msg.sessionId });
           } else {
@@ -312,9 +342,6 @@ export default function App() {
           setProjects((prev) => prev.filter((p) => p.id !== msg.projectId));
           break;
         case 'team.created': {
-          // Upsert, not append — the daemon broadcasts `team.updated` as each
-          // member comes up DURING creation, so by the time this direct reply
-          // arrives the team is usually already in state.
           setTeams((prev) => upsertTeam(prev, msg.team));
           const resolve = pendingTeamCreates.current.get(msg.requestId);
           if (resolve) {
@@ -326,11 +353,16 @@ export default function App() {
         case 'team.updated':
           setTeams((prev) => upsertTeam(prev, msg.team));
           break;
+        case 'team.suggestion': {
+          const resolve = pendingTeamSuggests.current.get(msg.requestId);
+          if (resolve) {
+            pendingTeamSuggests.current.delete(msg.requestId);
+            resolve({ ok: true, workers: msg.workers, lead: msg.lead });
+          }
+          break;
+        }
         case 'team.list.result':
           setTeams(msg.teams);
-          // A reconnect can land on a daemon that no longer knows the selected
-          // team (e.g. fresh config dir) — drop the selection rather than
-          // leave the main area pointing at a roster that no longer exists.
           setSelectedTeamId((prev) =>
             prev !== null && msg.teams.some((team) => team.id === prev) ? prev : null,
           );
@@ -339,11 +371,6 @@ export default function App() {
           setSettings(msg.settings);
           break;
         case 'error': {
-          // `msg.message` is an English fallback for codes with no
-          // translated copy (see `ERROR_TRANSLATION_KEYS` in Sidebar.tsx) —
-          // kept raw here, not translated, so the banner re-renders in
-          // whatever locale is active right now rather than freezing in
-          // whichever one was active when the error arrived.
           setLastError(msg.message);
           setLastErrorCode(msg.code);
           setLastErrorParams(msg.params);
@@ -369,6 +396,18 @@ export default function App() {
               params: msg.params,
             });
           }
+          const resolveTeamSuggest = msg.requestId
+            ? pendingTeamSuggests.current.get(msg.requestId)
+            : undefined;
+          if (resolveTeamSuggest && msg.requestId) {
+            pendingTeamSuggests.current.delete(msg.requestId);
+            resolveTeamSuggest({
+              ok: false,
+              code: msg.code,
+              message: msg.message,
+              params: msg.params,
+            });
+          }
           break;
         }
       }
@@ -382,8 +421,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
 
-  // Erros somem sozinhos depois de alguns segundos — exceto not_a_repo, that
-  // one waits for the user to act on the "initialize it?" prompt instead.
   useEffect(() => {
     if (!lastError || lastErrorCode === 'not_a_repo') return;
     const timer = setTimeout(() => {
@@ -401,8 +438,6 @@ export default function App() {
    * already-open session from the sidebar would silently duplicate it
    * across two panes with no visible sign that's what happened. */
   const selectSession = (sessionId: string) => {
-    // Picking a session always returns the main area to the terminals — a
-    // no-op (`null` already) on every non-team path.
     setSelectedTeamId(null);
     const existingPaneId = findPaneForSession(paneTree, sessionId);
     if (existingPaneId) {
@@ -495,6 +530,24 @@ export default function App() {
     return promise;
   };
 
+  /** `team.suggest` round trip, same contract as `createTeam` — resolves with
+   * the drafted composition or a typed error; the wizard applies the draft to
+   * its form, nothing is created. */
+  const suggestTeam = (opts: SuggestTeamOpts): Promise<SuggestTeamResult> => {
+    const requestId = crypto.randomUUID();
+    const promise = new Promise<SuggestTeamResult>((resolve) => {
+      pendingTeamSuggests.current.set(requestId, resolve);
+    });
+    client.send({
+      type: 'team.suggest',
+      requestId,
+      repoPath: opts.repoPath,
+      context: opts.context,
+      locale: opts.locale,
+    });
+    return promise;
+  };
+
   /** Asks the daemon which setup scripts would run for `repoPath` — the
    * create dialog calls this as the user settles on a repo, and the reply
    * lands in `setupPreview` (see the `setup.resolved` handler). */
@@ -528,8 +581,6 @@ export default function App() {
   };
 
   const killSession = (sessionId: string) => {
-    // Flag it as a deliberate kill so the Terminal shows a clean "session
-    // ended" for the resulting exit instead of the process's raw exit code.
     intentionallyKilledSessions.add(sessionId);
     client.send({ type: 'session.kill', sessionId });
   };
@@ -573,9 +624,6 @@ export default function App() {
   const dropFilesOnSession = async (sessionId: string, files: File[]) => {
     for (const file of files) {
       if (file.size > MAX_DROP_FILE_BYTES) {
-        // Raw English fallback, not `t(...)` — see `ERROR_TRANSLATION_KEYS`
-        // in Sidebar.tsx, which renders this code's translated copy at
-        // render time instead, same as every daemon-originated error.
         setLastError('File too large (max 25MB).');
         setLastErrorCode('drop_file_too_large');
         setLastErrorParams(undefined);
@@ -618,9 +666,8 @@ export default function App() {
     client.send({ type: 'workspace.remove', workspaceId });
   };
 
-  // Always sends the full, locally-merged settings object — see
-  // `settings.update`'s doc comment in `@moide/protocol` for why a sparse
-  // patch isn't sent over the wire.
+  /** Always sends the full, locally-merged settings object — the wire
+   * contract (`settings.update` in `@moide/protocol`) takes no sparse patch. */
   const updateSettings = (patch: Partial<AppSettings>) => {
     client.send({ type: 'settings.update', settings: { ...settings, ...patch } });
   };
@@ -628,8 +675,8 @@ export default function App() {
   /** Imperative hooks the tour engine uses to drive UI that lives deeper in
    * the tree (the Settings panel state is owned by `Sidebar`, which listens
    * for these events). */
-  // Pane the panes tour split into existence for its close-pane step; null when
-  // no demo pane is currently open. Cleaned up by `endPaneDemo` on tour end.
+  /** Pane the panes tour split into existence; null when no demo pane is
+   * open. Cleaned up by `endPaneDemo` on tour end. */
   const demoPaneId = useRef<string | null>(null);
   const tourActions = useMemo<TourActions>(
     () => ({
@@ -666,19 +713,10 @@ export default function App() {
     });
   };
 
-  // The sidebar highlights whichever session is showing in the *focused*
-  // pane — with no splits that's just the one pane there is.
   const focusedPane = findPane(paneTree, focusedPaneId);
   const selectedId = focusedPane?.type === 'leaf' ? focusedPane.sessionId : null;
   const multiplePanes = paneTree.type !== 'leaf';
-  // Every session on screen right now, not just the focused one — with
-  // split panes, two sessions can be visible side by side at once, and the
-  // sidebar needs to mark both, not just whichever pane has focus.
   const visibleSessionIds = collectVisibleSessionIds(paneTree);
-  // Non-null while a team is selected — the main area then shows its roster
-  // instead of the pane view (spec TEAM-07). The pane tree state is left
-  // untouched underneath, so picking any session (which clears the team
-  // selection, see `selectSession`) restores the exact terminal layout.
   const selectedTeam = teams.find((team) => team.id === selectedTeamId) ?? null;
 
   return (
@@ -694,20 +732,6 @@ export default function App() {
         style={{ '--sidebar-width': '300px' } as React.CSSProperties}
       >
         <TitleBar />
-        {/* shadcn's `Sidebar` renders its visible card as `position: fixed`,
-         * anchored to the browser viewport by default — that ignores our
-         * custom `TitleBar` sitting above this row, so the sidebar rendered
-         * too tall and overlapped it. `will-change-transform` makes this row
-         * the containing block for that fixed element instead (a standard,
-         * spec'd escape hatch — `will-change: transform` is explicitly one of
-         * the properties that scopes `position: fixed` descendants to the
-         * nearest ancestor that sets it), so the sidebar is correctly
-         * clipped to this row's own bounds. */}
-        {/* No flex `gap` between the sidebar and main — an offcanvas sidebar
-         * collapses to width 0 but a flex gap would still reserve its 10px
-         * beside `main`, leaving dead space against the collapsed edge. The
-         * spacing lives on `main`'s left margin instead, keyed off the
-         * sidebar's own `peer` collapse state so it disappears with it. */}
         <div className="flex min-h-0 flex-1 bg-background p-2.5 will-change-transform">
           <Sidebar
             adapters={adapters}
@@ -788,6 +812,7 @@ export default function App() {
           settings={settings}
           onFetchBranches={fetchBranches}
           onCreateTeam={createTeam}
+          onSuggestTeam={suggestTeam}
           onCreated={selectTeam}
         />
         <TourOverlay />

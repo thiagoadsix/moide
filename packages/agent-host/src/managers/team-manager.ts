@@ -83,7 +83,7 @@ export class TeamManager {
     name: string;
     repoPath: string;
     baseBranch: string;
-    members: { name: string; role: TeamRole; front?: string }[];
+    members: { name: string; role: TeamRole; front?: string; roleInstruction?: string }[];
     cols: number;
     rows: number;
   }): Promise<TeamInfo> {
@@ -94,8 +94,7 @@ export class TeamManager {
     if (opts.members.length === 0) {
       throw new TeamError('no_members', 'A team needs at least one member.');
     }
-    // Exactly-one-lead invariant (fan-out is the only topology in etapa 1).
-    // A lead-only team is valid — workers/reviewer are optional in any count.
+    /** Exactly-one-lead invariant (fan-out topology); a lead-only team is valid — workers/reviewer are optional in any count. */
     const leadCount = opts.members.filter((m) => m.role === 'lead').length;
     if (leadCount !== 1) {
       throw new TeamError(
@@ -110,20 +109,13 @@ export class TeamManager {
       }
     }
 
-    // De-collide against teams the daemon already knows (including `ended`
-    // ones — their branch/worktree may still exist on disk, and reusing the
-    // slug would silently check the old branch back out). Suffix, never
-    // overwrite (spec Edge Cases). Collisions with branches/worktrees created
-    // OUTSIDE the daemon are the backstop below: `createCore` rejects them
-    // with its own typed `WorkspaceError` codes.
+    /** De-collide against known teams including `ended` ones (their branch/worktree may still exist on disk; slug reuse would check the old branch back out) — suffix, never overwrite. Collisions created OUTSIDE the daemon are `createCore`'s typed errors below. */
     const teamSlug = uniqueSlug(slugBranch(name), (candidate) =>
       [...this.teams.values()].some((t) => t.info.branch === `team/${candidate}`),
     );
     const branch = `team/${teamSlug}`;
 
-    // Workspace anchor first — throws the shared typed `WorkspaceError` codes
-    // (not_a_repo, branch_checked_out_*, base_branch_not_found…) before any
-    // member exists, so a bad repo/branch never leaves a partial team.
+    /** Workspace anchor first — typed `WorkspaceError`s fire before any member exists, so a bad repo/branch never leaves a partial team. */
     const { workspace, setupSession, setupDone } = await this.workspaceManager.createCore({
       repoPath: opts.repoPath,
       branch,
@@ -133,18 +125,11 @@ export class TeamManager {
       rows: opts.rows,
     });
     if (setupSession) {
-      // The transient setup session has no request of its own to reply to
-      // (the pending `team.create` answers with the team), so it's broadcast
-      // — same pattern as `WorkspaceManager.launchAgentAfterSetup` — letting
-      // the user watch setup stream instead of a silent pause.
+      /** No request of its own to reply to (the pending `team.create` answers with the team) — broadcast, so the user watches setup stream instead of a silent pause. */
       this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session: setupSession });
     }
 
-    // Gate the fan-out on setup: 0 = succeeded, null = nothing ran; any other
-    // code means the worktree isn't usable yet, so NO member spawns — the
-    // worktree and setup logs stay for inspection/re-run (same posture as
-    // `workspace.create`, where the agent simply doesn't launch). No team
-    // record either: nothing started, so there is no partial state to keep.
+    /** Fan-out gated on setup (0 = ok, null = nothing ran) — any other code spawns NO member and keeps no team record; the worktree + setup logs stay for inspection/re-run. */
     const setupCode = await setupDone;
     if (setupCode !== 0 && setupCode !== null) {
       throw new TeamError(
@@ -154,10 +139,7 @@ export class TeamManager {
       );
     }
 
-    // Registered BEFORE the fan-out so the record exists the moment the first
-    // member can (spec Edge Cases: a daemon killed mid-fan-out must leave a
-    // findable team, not orphan sessions) and so each `team.updated` below
-    // broadcasts a team `list()` already returns.
+    /** Registered BEFORE the fan-out — a daemon killed mid-fan-out must leave a findable team (not orphan sessions), and each `team.updated` below must broadcast a team `list()` already returns. */
     const teamId = randomUUID();
     const managed: ManagedTeam = {
       info: {
@@ -165,9 +147,7 @@ export class TeamManager {
         name,
         workspaceId: workspace.id,
         branch,
-        // The resolved base (createCore fills defaults for a blank one), so
-        // the record never stores an empty string the reviewer template and
-        // etapa-4 gates would have to re-resolve.
+        /** Resolved base (createCore fills defaults for a blank one) — the record never stores an empty string later consumers would re-resolve. */
         baseBranch: workspace.baseBranch,
         members: [],
         status: 'active',
@@ -181,25 +161,21 @@ export class TeamManager {
     const failed: { name: string; detail: string }[] = [];
     for (const member of opts.members) {
       const memberName = member.name.trim();
-      // Member slugs are only used inside `<teamSlug>--<memberSlug>` naming,
-      // so de-collision is local to this team (two members typed "worker"
-      // must not race for one tmux session name).
+      /** Member slugs only exist inside `<teamSlug>--<memberSlug>` naming — de-collision is local to this team. */
       const memberSlug = uniqueSlug(slugBranch(memberName), (c) => usedMemberSlugs.has(c));
       usedMemberSlugs.add(memberSlug);
 
-      // Rendered BEFORE spawning so a failed-to-start member still records
-      // the exact instruction it would have launched with — a later respawn
-      // must reuse this text verbatim, never a re-render from current
-      // defaults (TEAM-08 AC2). `ownedPaths` is empty in etapa 1:
-      // auto-composition (frentes → paths) is etapa 5.
-      const renderedInstruction = renderInstruction(builtinRoleTemplates[member.role], {
-        team: name,
-        workspace: workspace.worktreePath,
-        branch,
-        name: memberName,
-        front: member.front,
-        ownedPaths: '',
-      });
+      /** Resolved BEFORE spawning so a failed-to-start member still records the exact instruction it would have launched with — a later respawn reuses this text verbatim (TEAM-08 AC2). A wizard-edited `roleInstruction` launches verbatim in place of the rendered default; `ownedPaths` stays empty until auto-composition lands. */
+      const renderedInstruction = member.roleInstruction?.trim()
+        ? member.roleInstruction
+        : renderInstruction(builtinRoleTemplates[member.role], {
+            team: name,
+            workspace: workspace.worktreePath,
+            branch,
+            name: memberName,
+            front: member.front,
+            ownedPaths: '',
+          });
 
       let record: TeamMemberInfo;
       try {
@@ -213,14 +189,10 @@ export class TeamManager {
           backendSessionName: `${teamSlug}--${memberSlug}`,
           tags: { team: teamSlug, role: member.role, member: memberSlug },
         });
-        // Same reason as the setup session above: no request to reply to, so
-        // the broadcast is what puts the member's session in every client's
-        // session list (the roster joins on `sessionId` against it).
+        /** Broadcast (no request to reply to) — this is what puts the member's session in every client's list; the roster joins on `sessionId` against it. */
         this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session });
         if (member.front) {
-          // Right after spawn (decision D4) — `deliverFront` never throws, so
-          // a failed delivery can't fall into the catch below and flip a
-          // running member to `failed-to-start`.
+          /** Right after spawn (decision D4) — `deliverFront` never throws, so a failed delivery can't flip a running member to `failed-to-start`. */
           await this.deliverFront(session.id, member.front, memberName);
         }
         record = {
@@ -233,11 +205,7 @@ export class TeamManager {
           spawnStatus: 'running',
         };
       } catch (err) {
-        // Partial failure: record and CONTINUE — the members after this one
-        // still get their chance, and the ones already running stay running.
-        // `sessionId: ''` means "no session": a `SessionManager.create` throw
-        // registers nothing, so there is no session id to keep (the id it
-        // mints internally never left it).
+        /** Partial failure: record and CONTINUE — later members still get their chance, running ones stay running. `sessionId: ''` means "no session ever registered". */
         failed.push({
           name: memberName,
           detail: err instanceof Error ? err.message : String(err),
@@ -258,10 +226,7 @@ export class TeamManager {
     }
 
     if (failed.length > 0) {
-      // ONE typed error for the whole fan-out (spec P1 AC6) — thrown AFTER
-      // the team record is complete, so the `team.create` request fails
-      // loudly while the team itself (with its `failed-to-start` markers)
-      // remains listable and its live members keep running.
+      /** ONE typed error for the whole fan-out, thrown AFTER the record is complete — the request fails loudly while the team stays listable and live members keep running. */
       throw new TeamError(
         'member_spawn_failed',
         `Team "${name}" was created, but ${failed.length} of ${opts.members.length} member(s) failed to start: ${failed
@@ -324,8 +289,7 @@ export class TeamManager {
     let regrouped = 0;
     let ended = 0;
     for (const entry of persisted) {
-      // `failed-to-start` members carry `sessionId: ''`, which never matches
-      // a live session — they can't keep a team alive on their own.
+      /** `failed-to-start` members carry `sessionId: ''` — never live, so they can't keep a team alive on their own. */
       const hasLiveMember = entry.members.some((m) => liveSessionIds.has(m.sessionId));
       const status = entry.status === 'ended' || !hasLiveMember ? 'ended' : 'active';
       if (status === 'ended') ended++;
@@ -348,10 +312,6 @@ export class TeamManager {
     writeJsonFile(teamsFilePath(), this.list());
   }
 }
-
-// ---------------------------------------------------------------------------
-// Slug helpers (module-level — no instance state)
-// ---------------------------------------------------------------------------
 
 /** First of `base`, `base-2`, `base-3`… for which `taken` is false — the
  * suffix-never-overwrite rule from the spec's Edge Cases. */

@@ -9,10 +9,7 @@ import {
   TeamInfoSchema,
 } from '../entities.js';
 
-// ---------------------------------------------------------------------------
-// Daemon -> Client
-// ---------------------------------------------------------------------------
-
+/** Daemon -> Client. */
 export const ServerMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('hello'),
@@ -122,6 +119,24 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   /** Broadcast whenever a team's stored data changes (e.g. a member's
    * `spawnStatus`, or `status` flipping to `ended`). */
   z.object({ type: z.literal('team.updated'), team: TeamInfoSchema }),
+  /** Live progress while a `team.suggest` drafts — one summarized step of
+   * what the drafting agent is doing right now. `kind` is a stable slug the
+   * UI translates (`context`, `started`, `reading`, `searching`, `running`,
+   * `browsing`, `tool`, `writing`); `detail` interpolates into the copy. */
+  z.object({
+    type: z.literal('team.suggest.progress'),
+    requestId: z.string(),
+    kind: z.string(),
+    detail: z.string().optional(),
+  }),
+  /** Reply to `team.suggest` — a draft composition the wizard applies to its
+   * form for the user to review; the daemon creates nothing here. */
+  z.object({
+    type: z.literal('team.suggestion'),
+    requestId: z.string(),
+    workers: z.array(z.object({ name: z.string(), front: z.string() })),
+    lead: z.string(),
+  }),
   /** Broadcast whenever `settings.update` is processed — see its doc comment
    * on `ClientMessageSchema`. */
   z.object({ type: z.literal('settings.updated'), settings: AppSettingsSchema }),

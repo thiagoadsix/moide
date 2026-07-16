@@ -11,6 +11,7 @@ import { ProjectError, ProjectManager } from './managers/project-manager.js';
 import { SessionError, SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
 import { TeamError, TeamManager } from './managers/team-manager.js';
+import { suggestTeam, TeamSuggestError } from './managers/team-suggest.js';
 import { WorkspaceError, WorkspaceManager } from './managers/workspace-manager.js';
 
 export interface ServerContext {
@@ -33,8 +34,7 @@ interface StartedServer {
 
 export function startServer(token: string, ctx: () => ServerContext): Promise<StartedServer> {
   return new Promise((resolve, reject) => {
-    // Porta 0 = o SO escolhe uma porta livre; publicamos no daemon.json.
-    // Bind explícito em 127.0.0.1: o daemon NUNCA escuta na rede.
+    /** Port 0 = OS-assigned (published in daemon.json). Explicit 127.0.0.1 bind: the daemon NEVER listens on the network. */
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     const clients = new Set<WebSocket>();
 
@@ -88,8 +88,6 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
         backend: backendId,
         adapters,
         sessions: manager.list(),
-        // Cached status — the client follows up with `workspace.list` for a
-        // freshly-recomputed read instead of blocking the handshake on it.
         workspaces: workspaceManager.list(),
         projects: projectManager.list(),
         settings: settingsManager.get(),
@@ -118,7 +116,8 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
             err instanceof SessionError ||
             err instanceof WorkspaceError ||
             err instanceof ProjectError ||
-            err instanceof TeamError
+            err instanceof TeamError ||
+            err instanceof TeamSuggestError
           ) {
             const params = err instanceof WorkspaceError || err instanceof TeamError ? err.params : undefined;
             send({ type: 'error', requestId, code: err.code, message: err.message, params });
@@ -153,11 +152,7 @@ async function handle(
 ): Promise<void> {
   switch (msg.type) {
     case 'session.create': {
-      // Closes a race with a concurrent `workspace.remove`: without this, a
-      // "+ New session" click could land between that removal's session
-      // snapshot and the actual `git worktree remove`, spawning a PTY into
-      // a directory that's about to vanish — an orphaned, unreachable
-      // session (nothing in the UI lists sessions that match no workspace).
+      /** Closes a race with a concurrent `workspace.remove`: without this, a "+ New session" click could spawn a PTY into a directory about to vanish — an orphaned, unreachable session. */
       if (msg.cwd && workspaceManager.isRemoving(msg.cwd)) {
         throw new SessionError('workspace_removing', 'This workspace is being removed.');
       }
@@ -214,10 +209,7 @@ async function handle(
         cols: msg.cols,
         rows: msg.rows,
       });
-      // Best-effort: a repo that isn't pinned yet gets auto-pinned the
-      // first time a workspace is created against it, so it's never
-      // possible to have a workspace whose repo doesn't show up as a
-      // project. Never blocks/fails the reply below.
+      /** Best-effort auto-pin: a workspace's repo must always show up as a project. Never blocks/fails the reply below. */
       projectManager.ensure(workspace.repoPath);
       send({ type: 'workspace.created', requestId: msg.requestId, workspace, session });
       break;
@@ -239,9 +231,7 @@ async function handle(
     }
     case 'workspace.runSetup': {
       const session = await workspaceManager.runSetup(msg.workspaceId, msg.cols, msg.rows);
-      // Surfaces the setup session in the requester's focused pane, same as a
-      // plain `session.create`; the agent (on success) arrives later via the
-      // broadcast `session.created` from `runSetupSession`.
+      /** Surfaces the setup session in the requester's focused pane; on success the agent arrives later via `runSetupSession`'s broadcast `session.created`. */
       send({ type: 'session.created', requestId: msg.requestId, session });
       break;
     }
@@ -270,19 +260,14 @@ async function handle(
       projectManager.setSetup(msg.projectId, msg.scripts);
       break;
     case 'team.create': {
-      // Teams are tmux-only (spec TEAM-09): members must survive the daemon
-      // and be addressable detached (`sendKeys` front delivery) — pty offers
-      // neither. Gated per-request rather than at boot so `team.list` below
-      // still answers under pty (teams from a previous tmux run must list).
+      /** Teams are tmux-only: members must survive the daemon and be addressable detached (`sendKeys` front delivery). Gated per-request, not at boot, so `team.list` still answers under pty. */
       if (backendId !== 'tmux') {
         throw new TeamError(
           'teams_require_tmux',
           'Times exigem o backend tmux — o daemon está rodando com o backend pty.',
         );
       }
-      // The wire message carries no geometry (members spawn with no pane to
-      // measure); 80x24 is the same fallback `reconcile()` uses, and the
-      // first `session.attach` resizes to the client's real pane anyway.
+      /** No geometry on the wire (members spawn with no pane to measure) — 80x24 matches `reconcile()`'s fallback; the first `session.attach` resizes anyway. */
       const team = await teamManager.create({
         name: msg.name,
         repoPath: msg.repoPath,
@@ -297,6 +282,20 @@ async function handle(
     case 'team.list':
       send({ type: 'team.list.result', requestId: msg.requestId, teams: teamManager.list() });
       break;
+    case 'team.suggest': {
+      const suggestion = await suggestTeam({
+        repoPath: msg.repoPath,
+        context: msg.context,
+        locale: msg.locale,
+      });
+      send({
+        type: 'team.suggestion',
+        requestId: msg.requestId,
+        workers: suggestion.workers,
+        lead: suggestion.lead,
+      });
+      break;
+    }
     case 'settings.update':
       settingsManager.update(msg.settings);
       break;

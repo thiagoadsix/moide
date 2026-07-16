@@ -16,3 +16,4 @@ export * from './entities.js';
 export * from './messages/client.js';
 export * from './messages/server.js';
 export * from './parse.js';
+export * from './role-templates.js';

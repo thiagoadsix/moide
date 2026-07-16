@@ -99,6 +99,10 @@ packages/protocol   (the contract between UI and daemon)
 - **Auth is BYOK by design** (Anthropic policy: third-party products can't present as "Claude"/"Claude Code" or offer claude.ai subscription login). `AgentAdapter.authEnvVars` documents which env vars an adapter recognizes; a future OS-keychain-backed key store (phase 3, not yet built) would inject them at `launch()` time. Never persist keys in plaintext.
 - **Security posture:** the daemon binds to `127.0.0.1` only, never the network; every WS connection must present the token from `daemon.json` (chmod 600, best-effort — no-op on Windows) as a query param or it's closed with code 4001.
 
+### Design context
+
+Strategic design context for the desktop UI lives in `apps/desktop/PRODUCT.md` (register: product; platform: web-tech desktop). Read it before UI work. The four principles: (1) the agents are the show — chrome recedes; (2) durability must be legible — session liveness always visible; (3) native to each desk — adapt to each desktop OS's conventions; (4) earned familiarity — standard affordances, consistent component vocabulary. Visual tokens/system: `apps/desktop/DESIGN.md`.
+
 ### Renaming the app
 
 Two independent mechanisms, matched to what's safe to automate:

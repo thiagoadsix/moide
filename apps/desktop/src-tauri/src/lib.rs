@@ -47,6 +47,62 @@ fn daemon_info() -> Result<Value, String> {
     serde_json::from_str::<Value>(&raw).map_err(|e| format!("invalid daemon.json: {e}"))
 }
 
+/// Native macOS file picker with hidden files visible — the dialog plugin's
+/// panel (rfd) has no `showsHiddenFiles` switch, so dotfolders (`.claude/`,
+/// `.specs/`, `.moide/`…) — exactly where agent context lives — are
+/// unreachable through it. Returns `None` when the user cancels. macOS only;
+/// other platforms get the JS-side fallback to the plugin picker.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn pick_files_showing_hidden(
+    app: tauri::AppHandle,
+    default_path: Option<String>,
+    multiple: bool,
+) -> Result<Option<Vec<String>>, String> {
+    use std::sync::mpsc;
+
+    // NSOpenPanel is main-thread-only; commands run off-main, so hop over and
+    // block this worker on the reply channel until the modal resolves.
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+        use objc2_foundation::{NSString, NSURL};
+
+        let mtm = MainThreadMarker::new().expect("run_on_main_thread guarantees main thread");
+        let panel = NSOpenPanel::openPanel(mtm);
+        panel.setShowsHiddenFiles(true);
+        panel.setCanChooseFiles(true);
+        panel.setCanChooseDirectories(false);
+        panel.setAllowsMultipleSelection(multiple);
+        if let Some(dir) = default_path {
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(&dir))));
+        }
+        let picked = if panel.runModal() == NSModalResponseOK {
+            let urls = panel.URLs();
+            Some(
+                urls.iter()
+                    .filter_map(|url| url.path().map(|p| p.to_string()))
+                    .collect::<Vec<String>>(),
+            )
+        } else {
+            None
+        };
+        let _ = tx.send(picked);
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn pick_files_showing_hidden(
+    _default_path: Option<String>,
+    _multiple: bool,
+) -> Result<Option<Vec<String>>, String> {
+    Err("unsupported platform".into())
+}
+
 /// Launch the bundled `agent-host` daemon (`node sidecar/daemon.cjs`). The Node
 /// runtime is shipped as a Tauri `externalBin`, so at runtime it sits next to
 /// the app's main binary (`Contents/MacOS/node`); the daemon bundle + its
@@ -112,7 +168,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DaemonChild(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![daemon_info])
+        .invoke_handler(tauri::generate_handler![daemon_info, pick_files_showing_hidden])
         .setup(|app| {
             // Dev runs the daemon via beforeDevCommand; only release bundles
             // ship and launch the sidecar themselves.

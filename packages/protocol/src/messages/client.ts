@@ -1,10 +1,7 @@
 import { z } from 'zod';
 import { AppSettingsSchema, TeamRoleSchema } from '../entities.js';
 
-// ---------------------------------------------------------------------------
-// Client -> Daemon
-// ---------------------------------------------------------------------------
-
+/** Client -> Daemon. */
 export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('session.create'),
@@ -138,10 +135,27 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
         /** Front/task text delivered as the member's first message after
          * spawn (best-effort) — omitted when the wizard left it blank. */
         front: z.string().optional(),
+        /** Wizard-edited role instruction (system prompt) — launches verbatim
+         * in place of the daemon-rendered default template when present. */
+        roleInstruction: z.string().optional(),
       })
     ),
   }),
   z.object({ type: z.literal('team.list'), requestId: z.string() }),
+  /** Asks the daemon to draft a team composition (workers + fronts + lead
+   * briefing) from user-supplied context: repo-relative/absolute file paths
+   * and/or http(s) links. Answered with `team.suggestion` or a typed `error`
+   * — nothing is created; the wizard applies the draft to its form for the
+   * user to review. Adapter-agnostic on the wire; the daemon currently
+   * drafts via the first available agent CLI (see `team-suggest.ts`). */
+  z.object({
+    type: z.literal('team.suggest'),
+    requestId: z.string(),
+    repoPath: z.string(),
+    context: z.array(z.string()).min(1),
+    /** UI locale (e.g. `pt-BR`) so the drafted fronts match the user's language. */
+    locale: z.string().optional(),
+  }),
   /** Replaces the whole settings object — the client always sends its full,
    * locally-merged copy rather than a sparse patch, so there's no server-side
    * partial-merge to get wrong (a nested field like `claudeCode.extraArgs`

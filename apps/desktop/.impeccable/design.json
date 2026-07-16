@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-07-16T00:00:00Z",
+  "title": "Design System: moIDE",
+  "extensions": {
+    "colorMeta": {
+      "carbon": { "role": "neutral", "displayName": "Carbon", "canonical": "#0a0a0b", "tonalRamp": ["#0a0a0b", "#131315", "#1e1e21", "#2c2c30", "#45454a", "#6a6a70", "#a1a1a8", "#ececee"] },
+      "graphite": { "role": "neutral", "displayName": "Graphite", "canonical": "#18181a", "tonalRamp": ["#0e0e10", "#18181a", "#242427", "#333338", "#4c4c52", "#71717a", "#a5a5ad", "#f6f6f7"] },
+      "graphite-raised": { "role": "neutral", "displayName": "Graphite Raised", "canonical": "#1e1e21", "tonalRamp": ["#111113", "#1e1e21", "#2a2a2e", "#3a3a40", "#55555c", "#7b7b84", "#adadb5", "#ffffff"] },
+      "graphite-inset": { "role": "neutral", "displayName": "Graphite Inset", "canonical": "#131315", "tonalRamp": ["#0b0b0c", "#131315", "#1f1f22", "#2e2e32", "#47474d", "#6d6d75", "#a3a3ab", "#f1f1f3"] },
+      "seam": { "role": "neutral", "displayName": "Seam", "canonical": "#2c2c30", "tonalRamp": ["#161618", "#212124", "#2c2c30", "#3d3d43", "#57575f", "#7d7d86", "#b0b0b8", "#e4e4e7"] },
+      "chalk": { "role": "primary", "displayName": "Chalk", "canonical": "#e8e8ea", "tonalRamp": ["#26262a", "#3c3c42", "#55555c", "#73737b", "#95959d", "#b8b8bf", "#d4d4d8", "#e8e8ea"] },
+      "ash": { "role": "neutral", "displayName": "Ash — information floor (AA-guaranteed; light mirror #6a6a72)", "canonical": "#8a8a90", "tonalRamp": ["#232326", "#37373b", "#4d4d52", "#65656b", "#8a8a90", "#a6a6ac", "#c4c4c9", "#e2e2e5"] },
+      "soot": { "role": "neutral", "displayName": "Soot — decoration only, never words", "canonical": "#5a5a60", "tonalRamp": ["#1b1b1e", "#2b2b2f", "#3d3d42", "#4b4b51", "#5a5a60", "#7e7e85", "#a8a8af", "#d6d6da"] },
+      "ember": { "role": "tertiary", "displayName": "Ember", "canonical": "#c25b5b", "tonalRamp": ["#3a1a1a", "#5c2626", "#7e3434", "#9c4444", "#b3413f", "#c25b5b", "#d98f8f", "#f0cccc"] }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Body", "purpose": "App-wide 14px system sans default: labels, rows, dialog copy." },
+      "label": { "displayName": "Label", "purpose": "Compact chrome at 12px medium: badges, xs buttons, metadata." },
+      "mono": { "displayName": "Mono", "purpose": "Terminal panes and every machine-authored value (paths, branches, ids)." }
+    },
+    "shadows": [
+      { "name": "lamp-glow", "value": "0 0 6px 1px color-mix(in srgb, #e8e8ea 40%, transparent)", "purpose": "The single sanctioned glow: the running-session Lamp. Light means alive." }
+    ],
+    "motion": [
+      { "name": "state-transition", "value": "150ms–250ms ease-out", "purpose": "Default for hover/press/focus tone shifts; motion conveys state only." },
+      { "name": "lamp-pulse", "value": "lamp-pulse 2.4s ease-in-out infinite", "purpose": "Liveness pulse on the running-session Lamp; dropped under prefers-reduced-motion." },
+      { "name": "rail-pulse", "value": "rail-pulse 2.4s ease-in-out infinite", "purpose": "Left-edge liveness rail on live sidebar rows (opacity dip to 0.45)." }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Chalk fill, Graphite ink — the brightest actionable thing on screen.",
+      "html": "<button class=\"ds-btn-primary\">Nova sessão</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 10px; gap: 6px; background: var(--accent, #e8e8ea); color: var(--accent-ink, #18181a); border: 1px solid transparent; border-radius: 10px; font: 500 14px/1 system-ui, 'Segoe UI', Roboto, sans-serif; transition: background 200ms ease-out, transform 200ms ease-out; cursor: pointer; } .ds-btn-primary:hover { background: color-mix(in srgb, var(--accent, #e8e8ea) 80%, transparent); } .ds-btn-primary:focus-visible { outline: none; border-color: var(--dim, #5a5a60); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dim, #5a5a60) 50%, transparent); } .ds-btn-primary:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Transparent at rest; hover raises one tonal step, never flashes white.",
+      "html": "<button class=\"ds-btn-ghost\">Cancelar</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 10px; background: transparent; color: var(--text, #e8e8ea); border: 1px solid transparent; border-radius: 10px; font: 500 14px/1 system-ui, 'Segoe UI', Roboto, sans-serif; transition: background 200ms ease-out; cursor: pointer; } .ds-btn-ghost:hover { background: var(--bg-inset, #131315); } .ds-btn-ghost:focus-visible { outline: none; border-color: var(--dim, #5a5a60); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dim, #5a5a60) 50%, transparent); } .ds-btn-ghost:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Destructive Button",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Ember tinted at rest (10%), deepens on hover — never a solid red slab.",
+      "html": "<button class=\"ds-btn-destructive\">Encerrar sessão</button>",
+      "css": ".ds-btn-destructive { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 10px; background: color-mix(in srgb, var(--danger, #c25b5b) 10%, transparent); color: var(--danger, #c25b5b); border: 1px solid transparent; border-radius: 10px; font: 500 14px/1 system-ui, 'Segoe UI', Roboto, sans-serif; transition: background 200ms ease-out; cursor: pointer; } .ds-btn-destructive:hover { background: color-mix(in srgb, var(--danger, #c25b5b) 20%, transparent); } .ds-btn-destructive:focus-visible { outline: none; border-color: color-mix(in srgb, var(--danger, #c25b5b) 40%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger, #c25b5b) 20%, transparent); } .ds-btn-destructive:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Transparent well with a Seam border; focus is a ring, not a glow.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"~/projetos/moide\" />",
+      "css": ".ds-input { height: 32px; padding: 0 10px; background: transparent; color: var(--text, #e8e8ea); border: 1px solid var(--line, #2c2c30); border-radius: 10px; font: 400 14px/1 system-ui, 'Segoe UI', Roboto, sans-serif; transition: border-color 200ms ease-out, box-shadow 200ms ease-out; } .ds-input::placeholder { color: var(--muted, #8a8a90); } .ds-input:focus-visible { outline: none; border-color: var(--dim, #5a5a60); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dim, #5a5a60) 50%, transparent); }"
+    },
+    {
+      "name": "Session Row with Lamp",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Signature pattern: sidebar session row whose Lamp glows and pulses while the session is alive — the durability claim as a component.",
+      "html": "<div class=\"ds-session-row\"><span class=\"ds-lamp ds-lamp--running\"></span><span class=\"ds-session-name\">refactor-auth</span><span class=\"ds-session-meta\">claude</span></div>",
+      "css": ".ds-session-row { display: flex; align-items: center; height: 32px; padding: 0 10px; border-radius: 8px; background: transparent; color: var(--text, #e8e8ea); font: 400 14px/1 system-ui, 'Segoe UI', Roboto, sans-serif; transition: background 200ms ease-out; cursor: default; } .ds-session-row:hover { background: var(--bg-raised, #1e1e21); } .ds-lamp { width: 9px; height: 9px; flex: none; margin-right: 8px; border-radius: 2px; background: var(--dim, #5a5a60); } .ds-lamp--running { background: var(--text, #e8e8ea); box-shadow: 0 0 6px 1px color-mix(in srgb, var(--text, #e8e8ea) 40%, transparent); animation: ds-lamp-pulse 2.4s ease-in-out infinite; } .ds-session-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-session-meta { color: var(--muted, #8a8a90); font-size: 12px; font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace; } @keyframes ds-lamp-pulse { 50% { box-shadow: 0 0 2px 0 transparent; opacity: 0.6; } } @media (prefers-reduced-motion: reduce) { .ds-lamp--running { animation: none; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Instrument Panel",
+    "overview": "moIDE's interface is an instrument panel, not a stage. Every element is a gauge: grayscale dials read by lightness, a pinned red warning lamp for the one thing that must interrupt (destruction), and terminals — the agents' own output — as the only content that gets to glow. The chrome is calm, precise, and invisible; it exists to make the liveness and state of many long-running agent sessions legible at a glance, then get out of the way. The system explicitly rejects the SaaS dashboard and hacker-terminal cosplay; oversight is expressed through quiet exactness, not spectacle.",
+    "keyCharacteristics": [
+      "Grayscale-only palette; the single chromatic color (Ember) is reserved for destructive/error actions.",
+      "Status conveyed by lightness and opacity, never by hue.",
+      "Depth by tonal layering — raised surfaces lighten; shadows do not exist as decoration.",
+      "Light means alive: the only permitted glow is the running-session Lamp.",
+      "Dual themes (dark canonical, light mirror) with identical structure.",
+      "Small, exact controls (32px default height); density serves oversight of many sessions."
+    ],
+    "rules": [
+      { "name": "The One Hue Rule", "body": "Ember is the only chromatic color permitted anywhere in the UI. Adding a second hue — for success, info, branding, charts, anything — is prohibited. Status is conveyed by lightness and motion, never by color.", "section": "colors" },
+      { "name": "The No-Soot-Words Rule", "body": "Soot (--dim / text-dim) never carries information: no labels, no status text, no machine values, no placeholders. Information text starts at Ash (--muted), contrast-guaranteed ≥4.5:1 on every surface in both themes. Audit test: if you can read it, it must measure ≥4.5:1.", "section": "colors" },
+      { "name": "The Light Mirror Rule", "body": "The light theme remaps the same roles into a light range, preserving elevation direction (raised still lightens). Never design a surface that only works in one theme.", "section": "colors" },
+      { "name": "The Terminal Is the Typography Rule", "body": "No display font, no font pairing games, no fluid clamp scales. The type system stays at fixed sizes (12–14px); anything expressive on screen must come from the agents' own output.", "section": "typography" },
+      { "name": "The Light-Means-Alive Rule", "body": "Glow is a liveness signal, never a style. If something emits light, it must be running; decorative shadows, ambient glows, and glassmorphism are forbidden.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do convey every status by lightness, opacity, or motion — Lamp, liveness rail, tonal steps.",
+      "Do keep Ember (#c25b5b) exclusively for destructive/error, and always tinted at rest (10% fill), solid only as text.",
+      "Do design every surface for both themes; verify the light mirror before shipping.",
+      "Do keep transitions 150–250ms, ease-out, state-conveying; honor prefers-reduced-motion on every animation.",
+      "Do use mono for every machine-authored value: paths, branches, ids, usage numbers.",
+      "Do hold the contrast posture: Chalk body text is AAA; Ash secondary/meta text is AA-guaranteed on every surface; Soot never carries words. Never introduce a text tier below Ash."
+    ],
+    "donts": [
+      "Don't build a SaaS dashboard: no card grids, hero metrics, gradient accents, or marketing-flavored UI inside the working tool.",
+      "Don't do hacker-terminal cosplay: no green-on-black, scanlines, or neon glow — terminal aesthetics as decoration is prohibited.",
+      "Don't add a second hue. No success-green, no info-blue, no brand color. If it isn't Ember-destructive, it's grayscale.",
+      "Don't cast shadows or glows on anything that isn't alive; the Lamp owns the glow.",
+      "Don't use display fonts, gradient text, or fluid clamp headings anywhere in the UI.",
+      "Don't flash hover states bright white; hover moves one tonal step, not to Chalk."
+    ]
+  }
+}

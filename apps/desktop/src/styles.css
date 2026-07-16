@@ -15,6 +15,10 @@
  * ------------------------------------------------------------------------- */
 
 :root {
+  /* Native browser chrome (scrollbars, form-control internals) must follow
+   * the theme — without this WebKit assumes a light page and paints white
+   * scrollbars over the dark UI. */
+  color-scheme: dark;
   --page-bg: #0a0a0b;
   --bg: #18181a;
   --bg-raised: #1e1e21;
@@ -40,13 +44,18 @@
  * resolved once in JS — see theme/ThemeProvider.tsx — and reflected onto
  * <html> as a concrete value so `system` never has to be re-derived in CSS. */
 :root[data-theme='light'] {
+  color-scheme: light;
   --page-bg: #ececee;
   --bg: #f6f6f7;
   --bg-raised: #ffffff;
   --bg-inset: #f1f1f3;
   --line: #e4e4e7;
   --text: #18181b;
-  --muted: #71717a;
+  /* Not zinc-500 (#71717a): that measures 4.28:1 on --bg-inset and 4.10:1 on
+   * --page-bg — below WCAG AA. This value clears 4.5:1 on every light
+   * surface, keeping --muted the guaranteed floor for information text
+   * (--dim is decoration-only and never carries words — see DESIGN.md). */
+  --muted: #6a6a72;
   --dim: #a1a1aa;
   --accent: #18181b;
   --accent-ink: #f4f4f5;

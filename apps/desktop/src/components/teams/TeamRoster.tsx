@@ -1,0 +1,197 @@
+import { useEffect, useRef, useState } from 'react';
+import { Users } from 'lucide-react';
+import type {
+  AdapterInfo,
+  ContextIndicatorSettings,
+  SessionInfo,
+  TeamInfo,
+  TeamMemberInfo,
+  WorkspaceInfo,
+} from '@moide/protocol';
+import { useI18n } from '../../i18n/I18nProvider';
+import { numVal } from '../../lib/usage';
+import { cn } from '../../lib/utils';
+import { UsageRing } from '../glyphs';
+import { Badge } from '../ui/badge';
+import { CopyAttachButton } from './CopyAttachButton';
+import { ROLE_ICONS } from './role-icons';
+
+const metaBadgeClass =
+  'flex-none rounded-[4px] bg-card px-1 py-px font-mono text-[10px] text-muted-foreground';
+
+const rowRailClass = (running: boolean, failed: boolean) =>
+  cn(
+    "relative before:absolute before:top-2 before:bottom-2 before:left-[3px] before:w-0.5 before:rounded-full before:content-['']",
+    failed
+      ? 'before:bg-destructive/70'
+      : running
+        ? 'before:bg-foreground before:animate-[rail-pulse_2.4s_ease-in-out_infinite] before:motion-reduce:animate-none'
+        : 'before:bg-dim',
+  );
+
+interface TeamRosterProps {
+  team: TeamInfo;
+  sessions: SessionInfo[];
+  workspaces: WorkspaceInfo[];
+  adapters: AdapterInfo[];
+  contextIndicator: ContextIndicatorSettings;
+  onSelectSession(sessionId: string): void;
+}
+
+export function TeamRoster({
+  team,
+  sessions,
+  workspaces,
+  adapters,
+  contextIndicator,
+  onSelectSession,
+}: TeamRosterProps) {
+  const { t } = useI18n();
+  const ended = team.status === 'ended';
+  const workspace = workspaces.find((w) => w.id === team.workspaceId);
+
+  const [copiedAttachMemberId, setCopiedAttachMemberId] = useState<string | null>(null);
+  const copiedAttachTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedAttachTimer.current) clearTimeout(copiedAttachTimer.current);
+    },
+    [],
+  );
+
+  const copyAttachCommand = (memberId: string, attachCommand: string) => {
+    void navigator.clipboard.writeText(attachCommand);
+    setCopiedAttachMemberId(memberId);
+    if (copiedAttachTimer.current) clearTimeout(copiedAttachTimer.current);
+    copiedAttachTimer.current = setTimeout(() => setCopiedAttachMemberId(null), 1500);
+  };
+
+  const renderMemberRow = (member: TeamMemberInfo) => {
+    const session = sessions.find((s) => s.id === member.sessionId);
+    const running = session?.status === 'running';
+    const exitCode = session?.exitCode ?? null;
+    const failed =
+      member.spawnStatus === 'failed-to-start' || (exitCode !== null && exitCode !== 0);
+    const RoleIcon = ROLE_ICONS[member.role];
+    const usedPct =
+      contextIndicator.enabled && running && session?.usage
+        ? numVal(session.usage.ctxUsedPercent)
+        : undefined;
+
+    const statusText =
+      member.spawnStatus === 'failed-to-start'
+        ? t('teams.member.failedToStart')
+        : session === undefined
+          ? t('teams.roster.sessionRemoved')
+          : running
+            ? t('session.status.running')
+            : exitCode !== null && exitCode !== 0
+              ? t('teams.roster.exitedWithCode', { code: exitCode })
+              : t('session.status.exited');
+
+    return (
+      <li
+        key={member.id}
+        className={cn(
+          'group/row flex min-w-0 items-center gap-2.5 px-4 py-2.5',
+          rowRailClass(running, failed),
+          'transition-colors duration-150 ease-out',
+          session && 'hover:bg-card',
+        )}
+      >
+        {session ? (
+          <button
+            type="button"
+            className="min-w-0 cursor-pointer truncate text-left text-[12.5px] font-semibold text-foreground after:absolute after:inset-0 after:content-['']"
+            onClick={() => onSelectSession(session.id)}
+          >
+            {member.name}
+          </button>
+        ) : (
+          <span className="min-w-0 truncate text-[12.5px] font-semibold text-foreground">
+            {member.name}
+          </span>
+        )}
+        <span
+          className="flex flex-none items-center gap-1 font-mono text-[10px] text-muted-foreground"
+        >
+          <RoleIcon size={11} aria-hidden />
+          {t(`teams.member.role.${member.role}`)}
+        </span>
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground"
+          title={session?.title}
+        >
+          {session?.title ?? ''}
+        </span>
+        {usedPct !== undefined ? <UsageRing pct={usedPct} /> : null}
+        {session ? (
+          <span className="flex-none font-mono text-[10px] text-muted-foreground">
+            {adapters.find((a) => a.id === session.adapterId)?.label ?? session.adapterId}
+          </span>
+        ) : null}
+        {session?.attachCommand ? (
+          <CopyAttachButton
+            copied={copiedAttachMemberId === member.id}
+            command={session.attachCommand}
+            onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
+          />
+        ) : null}
+        <span
+          className={cn(
+            'w-28 flex-none truncate text-right font-mono text-[10.5px]',
+            failed ? 'text-destructive' : 'text-muted-foreground',
+          )}
+          title={statusText}
+        >
+          {statusText}
+        </span>
+      </li>
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <header className="flex flex-none items-center gap-2 border-b border-border px-3 py-2">
+        <Users size={14} className="flex-none text-muted-foreground" />
+        <strong className="min-w-0 truncate font-mono text-[12.5px] font-semibold">
+          {team.name}
+        </strong>
+        <span className={metaBadgeClass} title={team.branch}>
+          {team.branch}
+        </span>
+        <Badge
+          variant="outline"
+          className="h-4 flex-none rounded-full px-1.5 font-mono text-[9.5px] text-muted-foreground"
+        >
+          {ended ? t('teams.status.ended') : t('teams.roster.status.active')}
+        </Badge>
+        {workspace ? (
+          <span
+            className="ml-auto min-w-0 truncate font-mono text-[10.5px] text-muted-foreground"
+            title={workspace.worktreePath}
+          >
+            {workspace.worktreePath}
+          </span>
+        ) : null}
+      </header>
+      {ended ? (
+        <p className="mx-4 mt-3 mb-0 flex-none rounded-md border border-border bg-card px-3 py-2 text-xs leading-[1.45] text-muted-foreground">
+          {t('teams.roster.endedBanner')}
+        </p>
+      ) : null}
+      {team.members.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6 text-center">
+          <p className="m-0 text-[12px] text-muted-foreground">{t('teams.roster.empty')}</p>
+        </div>
+      ) : (
+        <ul
+          role="list"
+          className="m-0 flex min-h-0 flex-1 list-none flex-col content-start divide-y divide-border overflow-y-auto p-0 pt-1"
+        >
+          {team.members.map((member) => renderMemberRow(member))}
+        </ul>
+      )}
+    </div>
+  );
+}
