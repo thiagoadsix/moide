@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { slugBranch, type TeamInfo, type TeamMemberInfo, type TeamRole } from '@moide/protocol';
+import {
+  slugBranch,
+  type TeamInfo,
+  type TeamMemberInfo,
+  type TeamRole,
+  type WorkspaceInfo,
+} from '@moide/protocol';
 import type { SessionBackendDriver } from '../backends/types.js';
 import {
   configDir,
@@ -89,7 +95,13 @@ export class TeamManager {
   async create(opts: {
     name: string;
     repoPath: string;
-    baseBranch: string;
+    /** Mint a fresh `team/<slug>` worktree off this branch (the classic path;
+     * defaults to the repo's current branch when blank). Ignored when
+     * `workspaceId` is set. */
+    baseBranch?: string;
+    /** Adopt this existing workspace's worktree + branch instead of minting one
+     * (spec team-adopt-workspace) — wins over `baseBranch` when both are set. */
+    workspaceId?: string;
     members: { name: string; role: TeamRole; front?: string; roleInstruction?: string }[];
     cols: number;
     rows: number;
@@ -116,34 +128,58 @@ export class TeamManager {
       }
     }
 
-    /** De-collide against known teams including `ended` ones (their branch/worktree may still exist on disk; slug reuse would check the old branch back out) — suffix, never overwrite. Collisions created OUTSIDE the daemon are `createCore`'s typed errors below. */
+    /** De-collide against known teams including `ended` ones — suffix, never
+     * overwrite. Names every member (`<teamSlug>--<memberSlug>`) on BOTH worktree
+     * sources; only the new-worktree path also uses it for the branch. */
     const teamSlug = uniqueSlug(slugBranch(name), (candidate) =>
       [...this.teams.values()].some((t) => t.info.branch === `team/${candidate}`),
     );
-    const branch = `team/${teamSlug}`;
 
-    /** Workspace anchor first — typed `WorkspaceError`s fire before any member exists, so a bad repo/branch never leaves a partial team. */
-    const { workspace, setupSession, setupDone } = await this.workspaceManager.createCore({
-      repoPath: opts.repoPath,
-      branch,
-      baseBranch: opts.baseBranch,
-      adapterId: TEAM_ADAPTER_ID,
-      cols: opts.cols,
-      rows: opts.rows,
-    });
-    if (setupSession) {
-      /** No request of its own to reply to (the pending `team.create` answers with the team) — broadcast, so the user watches setup stream instead of a silent pause. */
-      this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session: setupSession });
-    }
-
-    /** Fan-out gated on setup (0 = ok, null = nothing ran) — any other code spawns NO member and keeps no team record; the worktree + setup logs stay for inspection/re-run. */
-    const setupCode = await setupDone;
-    if (setupCode !== 0 && setupCode !== null) {
-      throw new TeamError(
-        'team_setup_failed',
-        `Setup scripts exited with code ${setupCode} — no team members were started. Fix the setup and try again.`,
-        { code: String(setupCode) },
-      );
+    /** Worktree source: ADOPT an existing workspace (its branch, no new branch,
+     * no setup, no merge phase) or MINT a fresh `team/<slug>`. Either resolves to
+     * one `workspace` + `branch` the fan-out below shares. */
+    let workspace: WorkspaceInfo;
+    let branch: string;
+    if (opts.workspaceId) {
+      const existing = this.workspaceManager.list().find((w) => w.id === opts.workspaceId);
+      if (!existing) {
+        throw new TeamError('workspace_not_found', 'Workspace não encontrado.');
+      }
+      if (existing.rebasing) {
+        throw new TeamError('workspace_rebasing', 'Finalize o rebase da worktree antes de rodar um time nela.');
+      }
+      if ([...this.teams.values()].some((t) => t.info.status === 'active' && t.info.workspaceId === existing.id)) {
+        throw new TeamError('workspace_has_team', 'Esta worktree já roda um time ativo.', {
+          workspace: existing.branch,
+        });
+      }
+      workspace = existing;
+      branch = existing.branch;
+    } else {
+      branch = `team/${teamSlug}`;
+      /** Workspace anchor first — typed `WorkspaceError`s fire before any member exists, so a bad repo/branch never leaves a partial team. */
+      const created = await this.workspaceManager.createCore({
+        repoPath: opts.repoPath,
+        branch,
+        baseBranch: opts.baseBranch,
+        adapterId: TEAM_ADAPTER_ID,
+        cols: opts.cols,
+        rows: opts.rows,
+      });
+      workspace = created.workspace;
+      if (created.setupSession) {
+        /** No request of its own to reply to (the pending `team.create` answers with the team) — broadcast, so the user watches setup stream instead of a silent pause. */
+        this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session: created.setupSession });
+      }
+      /** Fan-out gated on setup (0 = ok, null = nothing ran) — any other code spawns NO member and keeps no team record; the worktree + setup logs stay for inspection/re-run. */
+      const setupCode = await created.setupDone;
+      if (setupCode !== 0 && setupCode !== null) {
+        throw new TeamError(
+          'team_setup_failed',
+          `Setup scripts exited with code ${setupCode} — no team members were started. Fix the setup and try again.`,
+          { code: String(setupCode) },
+        );
+      }
     }
 
     /** Registered BEFORE the fan-out — a daemon killed mid-fan-out must leave a findable team (not orphan sessions), and each `team.updated` below must broadcast a team `list()` already returns. */
