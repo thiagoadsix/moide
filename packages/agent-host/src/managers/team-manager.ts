@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { slugBranch, type TeamInfo, type TeamMemberInfo, type TeamRole } from '@moide/protocol';
 import type { SessionBackendDriver } from '../backends/types.js';
-import { configDir, readJsonFile, writeJsonFile } from '../lib/config.js';
+import { configDir, READY_SETTLE_MS, READY_TIMEOUT_MS, readJsonFile, writeJsonFile } from '../lib/config.js';
 import { builtinRoleTemplates, renderInstruction } from '../lib/role-templates.js';
 import type { SessionManager, Subscriber } from './session-manager.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -192,8 +192,10 @@ export class TeamManager {
         /** Broadcast (no request to reply to) — this is what puts the member's session in every client's list; the roster joins on `sessionId` against it. */
         this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session });
         if (member.front) {
-          /** Right after spawn (decision D4) — `deliverFront` never throws, so a failed delivery can't flip a running member to `failed-to-start`. */
-          await this.deliverFront(session.id, member.front, memberName);
+          /** Fire-and-forget: the OBS-06 readiness gate inside `deliverFront` waits up
+           * to READY_TIMEOUT_MS — awaiting here would serialize the member fan-out.
+           * Safe to drop: `deliverFront` never throws (decision D4). */
+          void this.deliverFront(session.id, member.front, memberName);
         }
         record = {
           id: randomUUID(),
@@ -238,21 +240,23 @@ export class TeamManager {
     return managed.info;
   }
 
-  /** Best-effort delivery of a member's front text as its FIRST message
-   * (spec TEAM-04): straight after spawn via the driver's detached
-   * `sendKeys`, targeted by the immutable tmux `#{session_id}`. Silently
-   * skipped when the driver can't address detached sessions (`pty` has no
-   * `sendKeys`) or no native id was captured; a failed delivery is logged
-   * and swallowed — it must NEVER fail the member or the team (decision
-   * D4), and `front` stays persisted on the member record regardless, so
-   * nothing is lost. The agent TUI may not be ready to receive input yet;
-   * readiness detection is etapa 2 (pipe-pane) — documented limitation,
-   * not a bug. */
+  /** Best-effort front delivery as the member's FIRST message (TEAM-04), ready-gated
+   * on first-settle so the boot burst can't swallow the Enter; on timeout it sends
+   * anyway + logs (OBS-06). Never throws (D4); skipped on pty; `front` persists. */
   private async deliverFront(sessionId: string, front: string, memberName: string): Promise<void> {
     try {
       if (!this.driver.sendKeys) return;
       const nativeId = this.sessionManager.backendNativeId(sessionId);
       if (!nativeId) return;
+      const outcome = await this.sessionManager.awaitFirstSettle(sessionId, {
+        settleMs: READY_SETTLE_MS,
+        timeoutMs: READY_TIMEOUT_MS,
+      });
+      if (outcome === 'timeout') {
+        console.error(
+          `[team-manager] readiness timed out for member "${memberName}" — sending front anyway`,
+        );
+      }
       await this.driver.sendKeys(nativeId, front);
     } catch (err) {
       console.error(`[team-manager] front delivery to member "${memberName}" failed:`, err);
