@@ -29,10 +29,6 @@ function instanceDirName(): string {
 
 export function configDir(): string {
   const home = os.homedir();
-  // `MOIDE_DIR_NAME` isolates a git-worktree dev instance into its own config
-  // dir (own daemon.json + state) so several instances coexist. Set by
-  // scripts/dev-instance.sh; the Rust side (daemon_info) honors the same var
-  // so both agree on where daemon.json lives. Empty -> the base app name.
   const dirName = instanceDirName();
   if (process.platform === 'win32') {
     return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), dirName);
@@ -47,25 +43,23 @@ export function daemonInfoPath(): string {
   return path.join(configDir(), DAEMON_INFO_FILE);
 }
 
+/** chmod 0600 keeps the WS token user-readable only; best-effort because
+ * Windows lacks POSIX chmod (the user-profile ACL already covers it there). */
 export function writeDaemonInfo(info: DaemonInfo): string {
   const dir = configDir();
   fs.mkdirSync(dir, { recursive: true });
   const file = daemonInfoPath();
   fs.writeFileSync(file, JSON.stringify(info, null, 2));
   try {
-    fs.chmodSync(file, 0o600); // token só legível pelo usuário (no-op no Windows)
-  } catch {
-    // Windows não suporta chmod POSIX — ACL do perfil do usuário já cobre
-  }
+    fs.chmodSync(file, 0o600);
+  } catch {}
   return file;
 }
 
 export function removeDaemonInfo(): void {
   try {
     fs.unlinkSync(daemonInfoPath());
-  } catch {
-    // arquivo já removido
-  }
+  } catch {}
 }
 
 const WORKSPACES_FILE = 'workspaces.json';
@@ -120,8 +114,6 @@ export function writeJsonFile(filePath: string, data: unknown): void {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
 }
 
-// ── tmux private server (fase 2) ───────────────────────────────────────────
-
 /** Name of the *private* tmux socket the daemon runs its own server on
  * (`tmux -L <name> ...`). Per-instance (dev = `moide-dev`, prod = `moide`) so
  * two daemons never share a server, and distinct from anything the user's
@@ -152,6 +144,46 @@ export function ensureTmuxExitStatusDir(): string {
 export function tmuxExitStatusFilePath(sessionName: string): string {
   return path.join(configDir(), TMUX_EXIT_STATUS_DIR, `${sessionName}.exit`);
 }
+
+const TRANSCRIPTS_DIR = 'transcripts';
+
+/** Directory where `pipe-pane` appends one `<session_name>.log` transcript per
+ * tmux session — watched by the transcript-watcher, same fs-based shape as the
+ * usage and exit-status dirs. Ensures it exists (the pane-side `cat >>`
+ * redirect would fail if the parent were missing) and returns it. */
+export function ensureTranscriptsDir(): string {
+  const dir = path.join(configDir(), TRANSCRIPTS_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function transcriptFilePath(sessionName: string): string {
+  return path.join(configDir(), TRANSCRIPTS_DIR, `${sessionName}.log`);
+}
+
+/** Quiet time on a session's transcript before working→idle demotion. */
+export const IDLE_AFTER_MS = 4000;
+
+/** Interval of the sweep that demotes quiet sessions to idle. */
+export const ACTIVITY_SWEEP_MS = 2000;
+
+/** Settle window after the boot burst before a session counts as ready. */
+export const READY_SETTLE_MS = 700;
+
+/** Fallback deadline: a session is considered ready even without settling. */
+export const READY_TIMEOUT_MS = 20000;
+
+/** Transcript size threshold that triggers truncation. */
+export const TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;
+
+/** Default tail size served by `session.transcript`. */
+export const TRANSCRIPT_TAIL_DEFAULT = 64 * 1024;
+
+/** Hard cap on the tail size a `session.transcript` request may ask for. */
+export const TRANSCRIPT_TAIL_MAX = 256 * 1024;
+
+/** Per-file debounce coalescing fs.watch events on transcript files. */
+export const WATCH_DEBOUNCE_MS = 300;
 
 /**
  * Writes the daemon-owned `tmux.conf` idempotently at boot (like
