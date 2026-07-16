@@ -152,17 +152,24 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     projectId: z.string(),
     scripts: z.array(z.string()),
   }),
-  /** Creates a team: one shared worktree (branch `team/<name>` off
-   * `baseBranch`) plus one member session per entry, all spawned through the
-   * normal session pipeline — see the daemon's `TeamManager`. Exactly one
-   * `lead` member (fan-out topology); the wizard enforces it, the daemon
-   * re-validates. Answered with `team.created` or a typed `error`. */
+  /** Creates a team of member sessions sharing ONE worktree. The worktree
+   * source is exactly one of: `baseBranch` (mint a fresh `team/<slug>` worktree
+   * off it) or `workspaceId` (ADOPT an existing workspace — the team runs on
+   * that workspace's branch, no new branch, no merge phase). `workspaceId` wins
+   * if both arrive; neither ⇒ typed `missing_worktree_source`. Exactly one
+   * `lead` member (fan-out); the wizard enforces it, the daemon re-validates.
+   * Answered with `team.created` or a typed `error`. */
   z.object({
     type: z.literal('team.create'),
     requestId: z.string(),
     name: z.string(),
     repoPath: z.string(),
-    baseBranch: z.string(),
+    /** Mint a fresh `team/<slug>` worktree off this branch — exclusive with
+     * `workspaceId`. */
+    baseBranch: z.string().optional(),
+    /** Adopt this existing workspace's worktree + branch instead of minting one
+     * — exclusive with `baseBranch`. */
+    workspaceId: z.string().optional(),
     members: z.array(
       z.object({
         name: z.string(),
