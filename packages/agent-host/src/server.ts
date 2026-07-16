@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   PROTOCOL_VERSION,
@@ -7,6 +8,8 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from '@moide/protocol';
+import { TRANSCRIPT_TAIL_DEFAULT, TRANSCRIPT_TAIL_MAX } from './lib/config.js';
+import { stripTerminalSequences } from './lib/term-scan.js';
 import { ProjectError, ProjectManager } from './managers/project-manager.js';
 import { SessionError, SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
@@ -197,6 +200,37 @@ async function handle(
       send({ type: 'session.dropFile.result', requestId: msg.requestId, path: filePath });
       break;
     }
+    /** Absence (pty backend, no transcript yet, dead session) replies
+     * `text: ''` — normal, never a typed error (OBS-05). */
+    case 'session.transcript': {
+      const transcriptPath = manager.transcriptPath(msg.sessionId);
+      const maxBytes = Math.min(
+        Math.max(msg.maxBytes ?? TRANSCRIPT_TAIL_DEFAULT, 1),
+        TRANSCRIPT_TAIL_MAX,
+      );
+      const tail = transcriptPath
+        ? await readFileTail(transcriptPath, maxBytes)
+        : { text: '', truncated: false };
+      send({
+        type: 'session.transcript.result',
+        requestId: msg.requestId,
+        sessionId: msg.sessionId,
+        text: stripTerminalSequences(tail.text),
+        truncated: tail.truncated,
+      });
+      break;
+    }
+    /** Stripped despite `capture-pane`'s plain output — C0 hygiene (OBS-09). */
+    case 'session.preview': {
+      const raw = await manager.capturePreview(msg.sessionId);
+      send({
+        type: 'session.preview.result',
+        requestId: msg.requestId,
+        sessionId: msg.sessionId,
+        text: stripTerminalSequences(raw),
+      });
+      break;
+    }
     case 'workspace.create': {
       const { workspace, session } = await workspaceManager.create({
         repoPath: msg.repoPath,
@@ -299,5 +333,33 @@ async function handle(
     case 'settings.update':
       settingsManager.update(msg.settings);
       break;
+  }
+}
+
+/** Reads the last `maxBytes` of a file (open → stat → read at offset).
+ * Tolerates missing file, short reads and shrink-during-read (rotation
+ * truncates to 0): never throws, returns what exists. `truncated` flags that
+ * the file was larger than the returned window at stat time. */
+async function readFileTail(
+  filePath: string,
+  maxBytes: number,
+): Promise<{ text: string; truncated: boolean }> {
+  let handle: fs.promises.FileHandle | undefined;
+  try {
+    handle = await fs.promises.open(filePath, 'r');
+    const { size } = await handle.stat();
+    const start = Math.max(0, size - maxBytes);
+    const buffer = Buffer.alloc(size - start);
+    let filled = 0;
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, start + filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return { text: buffer.subarray(0, filled).toString('utf8'), truncated: start > 0 };
+  } catch {
+    return { text: '', truncated: false };
+  } finally {
+    await handle?.close().catch(() => {});
   }
 }

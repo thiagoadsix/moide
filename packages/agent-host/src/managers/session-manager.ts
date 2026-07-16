@@ -206,6 +206,30 @@ export class SessionManager {
     return this.sessions.get(sessionId)?.nativeId;
   }
 
+  /** Absolute path of the session's transcript, or `undefined` when the
+   * backend keeps none (`pty`). Keyed by the exit-surviving name copy, so an
+   * ended session's transcript stays resolvable until `remove()` (OBS-01).
+   * Unknown sessions throw `session_not_found`, like every session route. */
+  transcriptPath(sessionId: string): string | undefined {
+    const managed = this.mustGet(sessionId);
+    return managed.backendSessionId
+      ? this.driver.transcriptPath?.(managed.backendSessionId)
+      : undefined;
+  }
+
+  /** Visible-screen snapshot via the driver — `''` when the backend can't
+   * capture (`pty`) or the capture fails (dead session): absence is normal,
+   * only an unknown `sessionId` throws (OBS-09). */
+  async capturePreview(sessionId: string): Promise<string> {
+    const managed = this.mustGet(sessionId);
+    if (!managed.backendSessionId || !this.driver.capturePreview) return '';
+    try {
+      return await this.driver.capturePreview(managed.backendSessionId);
+    } catch {
+      return '';
+    }
+  }
+
   /** Feeds an adapter-native usage snapshot into the session's `usage` bag and
    * broadcasts it — called by the usage watcher. The session's own adapter maps
    * the shape (`parseUsage`); a null parse or unchanged bag is a no-op, so
