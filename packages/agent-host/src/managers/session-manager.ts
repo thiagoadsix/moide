@@ -6,16 +6,20 @@ import type { AgentAdapter } from '@moide/adapters';
 import type { AdapterLaunchOptions, ServerMessage, SessionInfo } from '@moide/protocol';
 import type { BackendSession, SessionBackendDriver } from '../backends/types.js';
 import {
+  ACTIVITY_SWEEP_MS,
   ensureSessionUsageDir,
+  ensureTranscriptsDir,
+  IDLE_AFTER_MS,
   readJsonFile,
   sessionUsageFilePath,
   sessionsFilePath,
   tmuxExitStatusFilePath,
   writeJsonFile,
 } from '../lib/config.js';
+import { createBelScanner } from '../lib/term-scan.js';
 import { createTitleWatcher } from '../watchers/title-watcher.js';
 
-/** Máximo de scrollback guardado por sessão para replay no attach (~200 KB). */
+/** Max scrollback kept per session for replay-on-attach (~200 KB). */
 const MAX_BUFFER_CHARS = 200_000;
 /** Where dropped files land — the OS temp dir, never the session's own cwd,
  * so a drop never dirties the user's actual git worktree. */
@@ -23,6 +27,15 @@ const DROP_FILE_DIR_NAME = 'moide-drops';
 const MAX_DROP_FILE_BYTES = 25 * 1024 * 1024;
 
 export type Subscriber = (msg: ServerMessage) => void;
+
+type ActivityState = NonNullable<SessionInfo['activity']>;
+
+/** One pending `awaitFirstSettle` caller — cleaned up on resolve and on
+ * session removal. */
+interface SettleWaiter {
+  onActivity: () => void;
+  finish: (result: 'settled' | 'timeout') => void;
+}
 
 interface ManagedSession {
   info: SessionInfo;
@@ -33,26 +46,24 @@ interface ManagedSession {
   disposers: Array<() => void>;
   exitWaiters: Set<() => void>;
   /** Last-known terminal geometry, tracked so a persisted session reattaches
-   * at the right size after a daemon restart instead of flashing 80x24 until
-   * the next resize. Updated on every attach/resize. */
+   * at the right size after a daemon restart instead of flashing 80x24. */
   cols: number;
   rows: number;
   /** Immutable backend-native id (tmux `#{session_id}`) captured at spawn —
-   * the canonical target for detached driver operations (`sendKeys`). Kept
-   * here rather than read off `session`: `reattach()` can't recapture it
-   * (see `BackendSession.nativeId`), so after a restart it comes back from
-   * the persisted entry instead. `undefined` on `pty`. */
+   * the canonical target for detached driver operations. `reattach()` can't
+   * recapture it, so restarts restore it from persistence. `undefined` on `pty`. */
   nativeId?: string;
+  /** Backend session NAME, kept here because exit nulls `session` — `remove()`
+   * still needs it to locate the transcript file to delete. */
+  backendSessionId?: string;
+  /** Lazy per-session BEL scanner — OSC-open state must persist across chunks. */
+  belScanner?: (chunk: Buffer) => boolean;
 }
 
-/** What actually survives a daemon restart — mirrors
- * `WorkspaceManager`'s `PersistedWorkspace`. Only written for sessions on a
- * backend with `caps.survivesDaemonRestart` (a `pty` session has no
- * `backendSessionId` to reattach to, so persisting it would just be a
- * zombie row `reconcile()` immediately drops on the next boot — skipped
- * entirely instead, see `persist()`). `status`/`exitCode` aren't persisted:
- * a restored entry is assumed running until `reconcile()`'s `reattach()`
- * call proves otherwise. */
+/** What survives a daemon restart (mirrors `WorkspaceManager`'s
+ * `PersistedWorkspace`) — only written for backends with
+ * `caps.survivesDaemonRestart`. `status`/`exitCode` aren't persisted: a
+ * restored entry is assumed running until `reconcile()` proves otherwise. */
 interface PersistedSession {
   id: string;
   title: string;
@@ -62,16 +73,12 @@ interface PersistedSession {
   backend: SessionInfo['backend'];
   backendSessionId: string;
   createdAt: number;
-  /** Last-known geometry so `reconcile()` reattaches at the right size.
-   * Optional: entries written before size was tracked lack it and fall back
-   * to 80x24 in `reconcile()`. */
+  /** Optional: entries written before size was tracked fall back to 80x24. */
   cols?: number;
   rows?: number;
-  /** Immutable tmux `#{session_id}` captured at spawn. Persisted because the
-   * reattach path can't recapture it — without this, `sendKeys` targeting
-   * (`backendNativeId()`) would be lost after a daemon restart. Optional:
-   * entries written before teams lack it, and `readJsonFile` is a plain
-   * `JSON.parse` cast, so old files keep parsing unchanged. */
+  /** Immutable tmux `#{session_id}` — persisted because `reattach()` can't
+   * recapture it. Optional (and dropped by JSON.stringify when `undefined`)
+   * so pre-teams files keep parsing and keep their on-disk shape. */
   nativeId?: string;
 }
 
@@ -87,23 +94,24 @@ export class SessionError extends Error {
 
 export class SessionManager {
   private sessions = new Map<string, ManagedSession>();
+  private settleWaiters = new Map<string, Set<SettleWaiter>>();
+  /** ONE idle-demotion sweep for all sessions — never a timer per session.
+   * `unref()` so it never keeps the daemon process alive on its own. */
+  private readonly activitySweepTimer = setInterval(
+    () => this.sweepIdleActivity(),
+    ACTIVITY_SWEEP_MS,
+  ).unref();
 
   constructor(
     private driver: SessionBackendDriver,
     private adapters: Map<string, AgentAdapter>,
-    /** Ouvintes globais (todas as conexões) para eventos de ciclo de vida. */
+    /** Global listeners (every connection) for lifecycle events. */
     private broadcastAll: Subscriber,
-    /** Reads Settings' `adapterLaunchOptions` entry for a given adapter —
-     * same closure-injection style as `WorkspaceManager`'s
-     * `getDefaultBaseBranch`. An adapter with no configured entry (the
-     * common case) gets `{ options: {}, extraArgs: [] }`, which every
-     * `AgentAdapter.launch()` implementation treats as "use my defaults". */
+    /** Reads Settings' `adapterLaunchOptions` entry for an adapter; a missing
+     * entry means `{ options: {}, extraArgs: [] }` — "use adapter defaults". */
     private getAdapterLaunchOptions: (adapterId: string) => AdapterLaunchOptions,
-    /** Whether the per-session usage badge is enabled in Settings — read live
-     * at launch time so a session started while it's on gets usage capture
-     * wired up (adapters honor it via the `captureUsage` launch flag). Same
-     * closure-injection style as `getAdapterLaunchOptions`. Optional so
-     * existing callers/tests that don't care compile unchanged. */
+    /** Whether the usage badge is enabled in Settings — read live at launch
+     * time; optional so callers/tests that don't care compile unchanged. */
     private getContextCaptureEnabled: () => boolean = () => false,
   ) {}
 
@@ -114,22 +122,18 @@ export class SessionManager {
   async create(opts: {
     adapterId: string;
     cwd?: string;
-    /** Set at launch instead of renamed after the fact — see
-     * `AgentAdapter.launch`'s `name` and the `claude-code` adapter's use of
-     * `-n`. Also used directly as the initial title below (for adapters
-     * with no CLI naming concept, and so the sidebar shows it immediately
-     * rather than waiting on the title-watcher's OSC round-trip). */
+    /** Set at launch (see `AgentAdapter.launch`'s `name`) and used as the
+     * initial title, so the sidebar shows it before the title-watcher's OSC
+     * round-trip. */
     name?: string;
     cols: number;
     rows: number;
-    /** Rendered role instruction for a team member — threaded to
-     * `adapter.launch`, which maps it to its own mechanism (claude-code:
-     * `--append-system-prompt`) or ignores it. Omitted for normal sessions,
-     * which keeps their launch args byte-identical. */
+    /** Rendered role instruction for a team member — mapped by the adapter
+     * (claude-code: `--append-system-prompt`) or ignored. Omitted for normal
+     * sessions, keeping their launch args byte-identical. */
     roleInstruction?: string;
-    /** Human-meaningful backend session name (`<team>--<member>`) — threaded
-     * to `driver.spawn` as `sessionName`; the driver still applies its own
-     * namespace prefix. Omitted → the driver picks a random name, unchanged. */
+    /** Human-meaningful backend session name (`<team>--<member>`); the driver
+     * still applies its own namespace prefix. Omitted → random name. */
     backendSessionName?: string;
     /** Backend-native metadata tags (`@team`/`@role`/`@member` as tmux user
      * options); drivers with no native store ignore them. */
@@ -144,9 +148,8 @@ export class SessionManager {
     const name = opts.name?.trim() || undefined;
     const { options: launchOptions, extraArgs } = this.getAdapterLaunchOptions(opts.adapterId);
 
-    // Minted before launch so `MOIDE_SESSION_ID` can go into the agent's env,
-    // letting an adapter write its usage snapshot to `<id>.json` and the
-    // watcher map it straight back to this session.
+    /** Minted before launch so `MOIDE_SESSION_ID` can go into the agent's env,
+     * letting the usage watcher map `<id>.json` straight back to this session. */
     const id = randomUUID();
     const captureUsage = this.getContextCaptureEnabled();
     const spec = await adapter.launch({
@@ -158,14 +161,9 @@ export class SessionManager {
       roleInstruction: opts.roleInstruction,
     });
 
-    // Injected for every session regardless of adapter (generic); an adapter
-    // with no usage mechanism simply never writes the file.
     const statusDir = ensureSessionUsageDir();
-    // The per-session allow-list delta (adapter env + injected `MOIDE_*` vars),
-    // kept separate from the full base env: the tmux driver passes *only* this
-    // via `-e` (never the whole parent env, which would be world-readable via
-    // `tmux show-environment`), while the pty driver merges it into the base —
-    // so the resulting pty env is byte-for-byte what it was before the split.
+    /** The per-session allow-list delta on top of the base env — see
+     * `SpawnOptions.sessionEnv` for the tmux `-e` vs pty merge contract. */
     const sessionEnv: Record<string, string> = {
       ...spec.env,
       MOIDE_SESSION_ID: id,
@@ -197,49 +195,111 @@ export class SessionManager {
     };
 
     this.register(id, info, session, '', opts.cols, opts.rows);
-    // Return the *registered* info, not the local one: `register` enriches it
-    // with `attachCommand` (tmux). Returning `info` here would ship a
-    // `session.created` without it, so the UI's attach affordance wouldn't
-    // appear until the next `session.list` (reconnect). See `register`.
     return this.mustGet(id).info;
   }
 
   /** Immutable backend-native id (tmux `#{session_id}`) for detached driver
-   * operations addressed at the live server (`driver.sendKeys`) — the
-   * canonical target: names can be renamed/ambiguous, ids never are.
-   * `undefined` for `pty` sessions, sessions persisted before the id was
-   * tracked, or an unknown/removed `sessionId` (deliberately tolerant — the
-   * caller's send is best-effort either way). */
+   * operations — names can be renamed/ambiguous, ids never are. `undefined`
+   * for `pty`, entries persisted before ids were tracked, or unknown/removed
+   * ids (deliberately tolerant — callers are best-effort). */
   backendNativeId(sessionId: string): string | undefined {
     return this.sessions.get(sessionId)?.nativeId;
   }
 
-  /** Feeds an adapter-native usage snapshot (raw parsed JSON from the session's
-   * status file) into the session's `usage` bag and broadcasts it. Called by
-   * the usage watcher. Delegates the shape → generic-bag mapping to the
-   * session's own adapter (`parseUsage`); a `null`/absent parser or unchanged
-   * bag is a no-op, so partial writes never clobber a good value. */
+  /** Feeds an adapter-native usage snapshot into the session's `usage` bag and
+   * broadcasts it — called by the usage watcher. The session's own adapter maps
+   * the shape (`parseUsage`); a null parse or unchanged bag is a no-op, so
+   * partial writes never clobber a good value. */
   applyUsage(sessionId: string, raw: unknown): void {
     const managed = this.sessions.get(sessionId);
     if (!managed) return;
     const adapter = this.adapters.get(managed.info.adapterId);
     const bag = adapter?.parseUsage?.(raw);
     if (!bag) return;
-    // Skip the broadcast when nothing actually changed (statusLine fires often).
     if (JSON.stringify(managed.info.usage) === JSON.stringify(bag)) return;
     managed.info = { ...managed.info, usage: bag };
     this.broadcastAll({ type: 'session.updated', session: managed.info });
   }
 
+  /** Feeds appended transcript bytes into the activity state machine — called
+   * by the transcript-watcher, keyed by tmux session name. Each chunk lands as
+   * `attention` (BEL outside OSC) or `working`, so new output clears a previous
+   * `attention` (OBS-10); broadcasts happen on state transitions only (OBS-03). */
+  applyTranscriptActivity(backendSessionName: string, appended: Buffer, at: number): void {
+    const entry = [...this.sessions.entries()].find(
+      ([, m]) => m.session?.backendSessionId === backendSessionName,
+    );
+    if (!entry) return;
+    const [id, managed] = entry;
+    managed.belScanner ??= createBelScanner();
+    this.setActivity(managed, managed.belScanner(appended) ? 'attention' : 'working', at);
+    for (const waiter of this.settleWaiters.get(id) ?? []) waiter.onActivity();
+  }
+
+  /** Resolves `'settled'` once the session has produced at least one
+   * transcript-activity event and then stayed quiet for `settleMs`, or
+   * `'timeout'` after `timeoutMs` — event-driven, no polling (OBS-06). */
+  awaitFirstSettle(
+    sessionId: string,
+    opts: { settleMs: number; timeoutMs: number },
+  ): Promise<'settled' | 'timeout'> {
+    return new Promise((resolve) => {
+      const waiters = this.settleWaiters.get(sessionId) ?? new Set<SettleWaiter>();
+      this.settleWaiters.set(sessionId, waiters);
+      let settleTimer: NodeJS.Timeout | undefined;
+      let timeoutTimer: NodeJS.Timeout | undefined;
+      let done = false;
+      const waiter: SettleWaiter = {
+        onActivity: () => {
+          clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => waiter.finish('settled'), opts.settleMs);
+        },
+        finish: (result) => {
+          if (done) return;
+          done = true;
+          clearTimeout(settleTimer);
+          clearTimeout(timeoutTimer);
+          waiters.delete(waiter);
+          if (waiters.size === 0) this.settleWaiters.delete(sessionId);
+          resolve(result);
+        },
+      };
+      waiters.add(waiter);
+      timeoutTimer = setTimeout(() => waiter.finish('timeout'), opts.timeoutMs);
+    });
+  }
+
+  /** Applies an activity transition, broadcasting only when the STATE changed —
+   * `lastOutputAt` updates silently and piggybacks on transition frames. */
+  private setActivity(
+    managed: ManagedSession,
+    activity: ActivityState,
+    lastOutputAt?: number,
+  ): void {
+    const changed = managed.info.activity !== activity;
+    managed.info = {
+      ...managed.info,
+      activity,
+      ...(lastOutputAt === undefined ? {} : { lastOutputAt }),
+    };
+    if (changed) this.broadcastAll({ type: 'session.updated', session: managed.info });
+  }
+
+  /** Demotes quiet `working` sessions to `idle`. `attention` is sticky — the
+   * sweep never touches it; only new output or user input clears it (OBS-10). */
+  private sweepIdleActivity(): void {
+    const now = Date.now();
+    for (const managed of this.sessions.values()) {
+      if (managed.info.activity !== 'working') continue;
+      if (now - (managed.info.lastOutputAt ?? 0) < IDLE_AFTER_MS) continue;
+      this.setActivity(managed, 'idle');
+    }
+  }
+
   /** Spawns a raw command as a fully-tracked streaming session, bypassing
-   * `adapter.launch` entirely — used for worktree setup scripts, which run
-   * an arbitrary `bash -lc '…'` rather than an agent. Reuses `register()`
-   * so buffering, replay-on-attach, title-watching and the `session.exit`
-   * broadcast all behave identically to a normal session. Returns the
-   * `SessionInfo` plus `exited`, a promise resolving with the process exit
-   * code when it finishes (so the caller can decide whether to launch the
-   * agent next). `adapterId` is metadata only (grouping/label) — no adapter
-   * is looked up. */
+   * `adapter.launch` (worktree setup scripts run arbitrary `bash -lc`); reuses
+   * `register()` so buffering/replay/exit behave like a normal session.
+   * `exited` resolves with the exit code; `adapterId` is metadata only. */
   spawnCommand(opts: {
     command: string;
     args: string[];
@@ -255,9 +315,6 @@ export class SessionManager {
       args: opts.args,
       cwd: opts.cwd,
       env: buildEnv(),
-      // Same split as `create()`: the caller's extra vars are the per-session
-      // allow-list (tmux `-e`), merged into the base env for pty — so a pty
-      // setup script's env is unchanged.
       sessionEnv: opts.env ?? {},
       cols: opts.cols,
       rows: opts.rows,
@@ -280,8 +337,6 @@ export class SessionManager {
 
     const managed = this.sessions.get(id)!;
     const exited = new Promise<number | null>((resolve) => {
-      // A session that somehow already exited (shouldn't happen right after
-      // spawn, but guard anyway) resolves immediately rather than hanging.
       if (managed.info.status === 'exited') {
         resolve(managed.info.exitCode);
         return;
@@ -291,32 +346,25 @@ export class SessionManager {
     return { info, exited };
   }
 
-  /** Restores tmux-backed sessions a *previous* daemon process left running
-   * — the counterpart to `WorkspaceManager.init()`, called once from
-   * `index.ts` before the server starts accepting connections. A no-op on
-   * the `pty` driver (nothing was ever persisted for it, see `persist()`)
-   * or when nothing was persisted. Never throws — a session that can't be
-   * reattached is dropped, not fatal to daemon startup. */
+  /** Restores tmux-backed sessions a previous daemon left running — called once
+   * from `index.ts` before the server accepts connections. A no-op on `pty`.
+   * Never throws (an unreattachable session is dropped, not fatal); persists at
+   * the end so dropped entries are pruned from disk immediately. */
   async reconcile(): Promise<void> {
     const persisted = readJsonFile<PersistedSession[]>(sessionsFilePath(), []);
-    // Sweep orphan `<name>.exit` files not tied to any persisted session before
-    // touching anything — most notably the `detectTmux` probe's own pane-died
-    // file (written during detect, before the exit-watcher is even up), plus
-    // strays from a prior daemon whose session is long gone. Persisted names are
-    // kept, so a session that died-while-down still gets processed by the loop
-    // below. Only the tmux backend uses this dir.
     if (this.driver.caps.survivesDaemonRestart) {
-      this.sweepOrphanExitFiles(new Set(persisted.map((e) => e.backendSessionId)));
+      const keep = new Set(persisted.map((e) => e.backendSessionId));
+      this.sweepOrphanExitFiles(keep);
+      this.sweepOrphanTranscriptFiles(keep);
     }
     if (persisted.length === 0) return;
 
     let reattached = 0;
     let exited = 0;
     for (const entry of persisted) {
-      // A leftover `<name>.exit` means the command died while the daemon was
-      // down (the `pane-died` hook recorded its real code): reconcile it as
-      // exited-with-code and clean up the dead pane, rather than reattaching a
-      // live client to a corpse. Checked BEFORE reattach on purpose.
+      /** A leftover `.exit` file means the command died while the daemon was
+       * down — reconciled as exited (with its real code) BEFORE any reattach,
+       * so a live client is never attached to a corpse. */
       const leftoverCode = this.readLeftoverExit(entry.backendSessionId);
       if (leftoverCode !== undefined) {
         this.registerExited(entry, leftoverCode);
@@ -326,8 +374,6 @@ export class SessionManager {
         continue;
       }
 
-      // Real geometry from the persisted entry; 80x24 only for old entries
-      // saved before size was tracked.
       const cols = entry.cols ?? 80;
       const rows = entry.rows ?? 24;
       const session = this.driver.reattach?.(entry.backendSessionId, cols, rows) ?? null;
@@ -347,12 +393,11 @@ export class SessionManager {
       this.register(entry.id, info, session, scrollback, cols, rows, entry.nativeId);
       reattached++;
     }
+    this.seedActivityFromTranscripts();
     const dropped = persisted.length - reattached - exited;
     console.log(
       `[session-manager] reconcile: ${reattached} reattached, ${exited} exited-while-down, ${dropped} dropped (no longer alive)`,
     );
-    // Prunes dropped/exited entries from disk immediately, rather than waiting
-    // for the next unrelated mutation to happen to overwrite the file.
     this.persist();
   }
 
@@ -365,7 +410,7 @@ export class SessionManager {
     try {
       entries = fs.readdirSync(dir);
     } catch {
-      return; // dir absent (nothing recorded yet) — nothing to sweep
+      return;
     }
     for (const file of entries) {
       if (!file.endsWith('.exit')) continue;
@@ -374,25 +419,64 @@ export class SessionManager {
     }
   }
 
-  /** Reads a leftover tmux exit file left by the `pane-died` hook. Returns the
-   * parsed exit code, `null` if the file exists but is empty/malformed (exited,
-   * code unknown), or `undefined` if there's no file (the session is still
-   * alive and should be reattached). */
+  /** Deletes `<name>.log` transcripts with no matching persisted session —
+   * the transcript mirror of `sweepOrphanExitFiles` (OBS-01). Best-effort. */
+  private sweepOrphanTranscriptFiles(keep: Set<string>): void {
+    if (!this.driver.transcriptPath) return;
+    const dir = ensureTranscriptsDir();
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const file of entries) {
+      if (!file.endsWith('.log')) continue;
+      if (keep.has(file.slice(0, -'.log'.length))) continue;
+      fs.rm(path.join(dir, file), { force: true }, () => {});
+    }
+  }
+
+  /** Seeds activity from each transcript's mtime after `reconcile()`: a session
+   * that worked while the daemon was down must not boot as stale/absent. Runs
+   * before the server accepts connections, so no broadcast is needed. */
+  private seedActivityFromTranscripts(): void {
+    if (!this.driver.transcriptPath) return;
+    const now = Date.now();
+    for (const managed of this.sessions.values()) {
+      const name = managed.session?.backendSessionId;
+      if (!name) continue;
+      let mtimeMs: number;
+      try {
+        mtimeMs = fs.statSync(this.driver.transcriptPath(name)).mtimeMs;
+      } catch {
+        continue;
+      }
+      managed.info = {
+        ...managed.info,
+        activity: now - mtimeMs < IDLE_AFTER_MS ? 'working' : 'idle',
+        lastOutputAt: mtimeMs,
+      };
+    }
+  }
+
+  /** Reads a leftover tmux exit file left by the `pane-died` hook: the parsed
+   * exit code, `null` when present but malformed (exited, code unknown), or
+   * `undefined` when absent (the session is still alive → reattach it). */
   private readLeftoverExit(backendSessionName: string): number | null | undefined {
     let raw: string;
     try {
       raw = fs.readFileSync(tmuxExitStatusFilePath(backendSessionName), 'utf8');
     } catch {
-      return undefined; // no leftover — session is (or was) alive
+      return undefined;
     }
     const parsed = Number.parseInt(raw.trim(), 10);
     return Number.isFinite(parsed) ? parsed : null;
   }
 
   /** Adds a session that died while the daemon was down straight to the map in
-   * its terminal `exited` state — no `BackendSession`, no watchers, nothing to
-   * dispose. The server isn't up yet during `reconcile()`, so the first
-   * `hello` carries it; the user sees `exited (code)` and can remove it. */
+   * its terminal `exited` state — no backend, no watchers, nothing to dispose;
+   * the first `hello` carries it and the user can remove it. */
   private registerExited(entry: PersistedSession, exitCode: number | null): void {
     const info: SessionInfo = {
       id: entry.id,
@@ -415,14 +499,14 @@ export class SessionManager {
       exitWaiters: new Set(),
       cols: entry.cols ?? 80,
       rows: entry.rows ?? 24,
+      backendSessionId: entry.backendSessionId,
     });
   }
 
   /** Wires a freshly spawned or reattached `BackendSession` into a tracked
    * `ManagedSession` — shared by `create()` and `reconcile()` so the
-   * output/exit/title-watcher plumbing only exists once. `initialBuffer`
-   * seeds replay-on-attach scrollback for a reattached session (empty for a
-   * brand new one — there's nothing to seed). */
+   * output/exit/title plumbing exists once. Enriches `info` with
+   * `attachCommand` (tmux), so callers must read back the registered copy. */
   private register(
     id: string,
     info: SessionInfo,
@@ -430,14 +514,10 @@ export class SessionManager {
     initialBuffer = '',
     cols = 80,
     rows = 24,
-    /** Persisted `nativeId` for a reattached session — `reattach()` returns
-     * it as `undefined` (only a fresh spawn captures it), so `reconcile()`
-     * threads the value it persisted at spawn time back in here. */
+    /** `reattach()` can't recapture `nativeId`, so `reconcile()` threads the
+     * value persisted at spawn time back in here. */
     persistedNativeId?: string,
   ): void {
-    // Fill `attachCommand` for any backend that supports external attach (tmux
-    // exposes `externalAttachCommand`; pty doesn't, so it stays undefined) —
-    // the manager stays backend-agnostic by going through the driver method.
     const attachCommand = session.backendSessionId
       ? this.driver.externalAttachCommand?.(session.backendSessionId)
       : undefined;
@@ -452,18 +532,13 @@ export class SessionManager {
       cols,
       rows,
       nativeId: session.nativeId ?? persistedNativeId,
+      backendSessionId: session.backendSessionId,
     };
     this.sessions.set(id, managed);
 
-    // Observes the PTY's own output for OSC "set terminal title" sequences
-    // — the same mechanism Claude Code uses for `-n/--name` and the
-    // interactive `/rename` command — so a rename made *inside* the agent
-    // is reflected here without any adapter-specific handling. Gated on the
-    // adapter opting in via `dynamicTitle`: a raw shell's themed prompt
-    // re-emits its own OSC title on every redraw, which would clobber the
-    // assigned session name, so its title stays fixed (`session.rename`
-    // still updates it directly). Setup-script sessions (no adapter) keep
-    // their fixed title too.
+    /** OSC title-watching is gated on the adapter's `dynamicTitle` opt-in: a
+     * raw shell's themed prompt re-emits its own OSC title on every redraw,
+     * which would clobber the assigned session name. */
     const dynamicTitle = this.adapters.get(info.adapterId)?.dynamicTitle === true;
     const titleWatcher = dynamicTitle
       ? createTitleWatcher((title) => {
@@ -484,24 +559,18 @@ export class SessionManager {
       }),
     );
 
-    // The attach client's own exit is now only a *fallback* liveness signal
-    // (e.g. the session was killed out from under us, or the tmux server died):
-    // under `remain-on-exit on` the client doesn't even exit when the program
-    // does — the real code arrives via the `pane-died` hook → `applyBackendExit`
-    // instead. `finalizeExit` is record-once, so whichever fires first wins and
-    // the other is a no-op (tolerating the kill-session ↔ hook race).
     managed.disposers.push(session.onExit((exitCode) => this.finalizeExit(id, exitCode)));
 
     this.persist();
   }
 
-  /** Transitions a session to its terminal `exited` state exactly once —
-   * shared by the attach-client `onExit` fallback and `applyBackendExit`, so
-   * whichever observes the exit first records it and the second is a no-op.
-   * Disposes watchers, notifies subscribers/waiters, persists and broadcasts. */
+  /** Transitions a session to `exited` exactly once — shared by the
+   * attach-client `onExit` fallback and `applyBackendExit`, so whichever
+   * observes the exit first records it and the second is a no-op. Disposes
+   * watchers, notifies subscribers/waiters, persists and broadcasts. */
   private finalizeExit(id: string, exitCode: number | null): void {
     const managed = this.sessions.get(id);
-    if (!managed || managed.info.status === 'exited') return; // record-once
+    if (!managed || managed.info.status === 'exited') return;
     managed.info = { ...managed.info, status: 'exited', exitCode };
     managed.session = null;
     for (const dispose of managed.disposers.splice(0)) dispose();
@@ -514,30 +583,26 @@ export class SessionManager {
     managed.exitWaiters.clear();
   }
 
-  /** Records a tmux-backed session's *real* exit code, sourced from the
-   * `pane-died` hook via the exit-watcher (keyed by tmux session name, not the
-   * moIDE session id). Record-once via `finalizeExit`; then kills the session
-   * so the dead-but-lingering pane (`remain-on-exit on`) is reaped, and unlinks
-   * the exit file. Safe against the kill-session ↔ hook race and orphan files:
-   * an unknown or already-exited name just clears the file and returns. */
+  /** Records a tmux session's *real* exit code, sourced from the `pane-died`
+   * hook (keyed by tmux session NAME). Record-once via `finalizeExit`; then
+   * reaps the dead-but-lingering pane (`remain-on-exit on`) and unlinks the
+   * exit file. Unknown or already-exited names just clear the file, which
+   * tolerates the kill-session ↔ hook race and orphan files. */
   applyBackendExit(backendSessionName: string, code: number | null): void {
-    // Always clear the file so the exit-status dir can't accumulate, even for
-    // an orphan (session already removed) or an already-recorded exit.
     fs.rm(tmuxExitStatusFilePath(backendSessionName), { force: true }, () => {});
     const entry = [...this.sessions.entries()].find(
       ([, m]) => m.session?.backendSessionId === backendSessionName,
     );
     if (!entry) return;
     const [id, managed] = entry;
-    if (managed.info.status === 'exited') return; // record-once
-    const backend = managed.session; // capture before finalizeExit nulls it
+    if (managed.info.status === 'exited') return;
+    /** Captured before `finalizeExit` nulls it. */
+    const backend = managed.session;
     this.finalizeExit(id, code);
-    // Reap the dead pane now that the real code is recorded. The attach
-    // client's onExit then fires and is a no-op (already exited above).
     backend?.kill();
   }
 
-  /** Inscreve um cliente na sessão e retorna o scrollback acumulado. */
+  /** Subscribes a client to the session and returns the accumulated scrollback. */
   attach(sessionId: string, subscriber: Subscriber, cols: number, rows: number): string {
     const managed = this.mustGet(sessionId);
     managed.subscribers.add(subscriber);
@@ -553,28 +618,31 @@ export class SessionManager {
     this.sessions.get(sessionId)?.subscribers.delete(subscriber);
   }
 
-  /** Remove um inscrito de todas as sessões (ex.: WebSocket fechou). */
+  /** Drops a subscriber from every session (e.g. its WebSocket closed). */
   detachEverywhere(subscriber: Subscriber): void {
     for (const managed of this.sessions.values()) {
       managed.subscribers.delete(subscriber);
     }
   }
 
+  /** User input clears `attention` back to working/idle by the normal
+   * freshness rule (OBS-10) — the user answered the agent's prompt. */
   input(sessionId: string, data: string): void {
     const managed = this.mustGet(sessionId);
     if (!managed.session) {
       throw new SessionError('session_exited', 'A sessão já foi encerrada.');
     }
     managed.session.write(data);
+    if (managed.info.activity === 'attention') {
+      const fresh = Date.now() - (managed.info.lastOutputAt ?? 0) < IDLE_AFTER_MS;
+      this.setActivity(managed, fresh ? 'working' : 'idle');
+    }
   }
 
-  /** Writes a dropped file's bytes to a temp path and returns it — the
-   * browser gives the UI a `File` blob with no real filesystem path (and
-   * Tauri's own native drag-drop, which does expose one, is off — see the
-   * `session.dropFile` protocol comment), so this is the only way to hand
-   * the PTY something it can actually open. `name` is client-supplied, so
-   * only its basename is trusted — a `../../` in it would otherwise let a
-   * drop write outside the temp dir. */
+  /** Writes a dropped file's bytes to a temp path and returns it — the browser
+   * hands the UI a path-less `File` blob, so this is the only way to give the
+   * PTY an openable path. `name` is client-supplied: only its basename is
+   * trusted, else a `../../` could write outside the temp dir. */
   async dropFile(sessionId: string, name: string, dataBase64: string): Promise<string> {
     this.mustGet(sessionId);
     const buffer = Buffer.from(dataBase64, 'base64');
@@ -592,19 +660,19 @@ export class SessionManager {
     return filePath;
   }
 
+  /** Tracks geometry even without a live backend to resize, so the last size
+   * persists for a future reattach. */
   resize(sessionId: string, cols: number, rows: number): void {
     const managed = this.sessions.get(sessionId);
     if (!managed) return;
-    // Track geometry even if there's no live backend to resize, so the last
-    // size persists for a future reattach.
     managed.cols = cols;
     managed.rows = rows;
     managed.session?.resize(cols, rows);
   }
 
   /** Sets `title` directly — no PTY involved, so nothing here can race the
-   * title-watcher (a themed shell prompt re-emitting its own OSC title on
-   * the next redraw would otherwise win that race a moment later). */
+   * title-watcher (a themed shell prompt re-emitting its own OSC title on the
+   * next redraw would otherwise win that race a moment later). */
   rename(sessionId: string, title: string): void {
     const managed = this.mustGet(sessionId);
     if (managed.info.title === title) return;
@@ -619,17 +687,12 @@ export class SessionManager {
       throw new SessionError('session_exited', 'A sessão já foi encerrada.');
     }
     managed.session.kill();
-    // O evento onExit cuida de status/broadcast.
   }
 
-  /**
-   * Resolves once the session has actually exited, or after `timeoutMs` —
-   * whichever comes first (logs and proceeds rather than hanging forever
-   * on a stuck process). `kill()` only requests termination; the PTY exit
-   * is observed asynchronously via `onExit`, so callers that need the
-   * process gone before touching its cwd (e.g. deleting a workspace's
-   * worktree) must await this instead of assuming `kill()` was enough.
-   */
+  /** Resolves once the session actually exits, or after `timeoutMs` (logs and
+   * proceeds rather than hanging on a stuck process). `kill()` only *requests*
+   * termination — callers that need the process gone before touching its cwd
+   * (e.g. worktree deletion) must await this instead. */
   async waitForExit(sessionId: string, timeoutMs: number): Promise<void> {
     const managed = this.mustGet(sessionId);
     if (!managed.session) return;
@@ -647,29 +710,33 @@ export class SessionManager {
     });
   }
 
-  /** Remove da lista uma sessão já encerrada. */
+  /** Removes an already-exited session from the list, dropping its usage
+   * snapshot and transcript file (OBS-01) and resolving pending settle waiters. */
   remove(sessionId: string): void {
     const managed = this.mustGet(sessionId);
     if (managed.info.status === 'running') {
       throw new SessionError('session_running', 'Encerre a sessão antes de removê-la.');
     }
     this.sessions.delete(sessionId);
-    // Best-effort: drop the session's usage snapshot so the dir doesn't grow
-    // unbounded and a stale file can't be re-read for a recycled id.
     fs.rm(sessionUsageFilePath(sessionId), { force: true }, () => {});
+    const transcript = managed.backendSessionId
+      ? this.driver.transcriptPath?.(managed.backendSessionId)
+      : undefined;
+    if (transcript) fs.rm(transcript, { force: true }, () => {});
+    for (const waiter of [...(this.settleWaiters.get(sessionId) ?? [])]) waiter.finish('timeout');
     this.persist();
     this.broadcastAll({ type: 'session.removed', sessionId });
   }
 
-  /** Daemon shutdown. For `pty` (the common case), sessions can't outlive
-   * the daemon anyway, so this kills them outright — same as always.
-   * For `tmux`, this deliberately does NOT kill anything: the actual
-   * session lives in tmux's own server process, entirely independent of
-   * ours, and only our `attach-session` *client* dies here (its normal,
-   * non-detached exit alongside the daemon) — which just disconnects, the
-   * same as a user closing the window. Killing it here would defeat the
-   * entire point of this driver. */
+  /** Daemon shutdown. `pty` sessions can't outlive the daemon, so they're
+   * killed — same as always. `tmux` sessions deliberately are NOT: only our
+   * attach *client* dies here (the real session lives in tmux's own server
+   * process; killing it would defeat the driver's entire point). */
   disposeAll(): void {
+    clearInterval(this.activitySweepTimer);
+    for (const waiters of [...this.settleWaiters.values()]) {
+      for (const waiter of [...waiters]) waiter.finish('timeout');
+    }
     if (!this.driver.caps.survivesDaemonRestart) {
       for (const managed of this.sessions.values()) {
         managed.session?.kill();
@@ -686,14 +753,10 @@ export class SessionManager {
     return managed;
   }
 
-  /** Persists every currently-tracked session whose backend can actually
-   * survive a restart (mirrors `WorkspaceManager.persist()`) — a `pty`
-   * session has no `backendSessionId` to reattach to, so writing it would
-   * just leave a zombie row `reconcile()` drops right back out on the next
-   * boot; skipped up front instead. Called after every mutation that
-   * touches a persisted field (create, rename/title-watcher, exit,
-   * remove) — same as `WorkspaceManager`, there's no batching/debounce,
-   * each is already a low-frequency, user-triggered event. */
+  /** Persists every tracked session whose backend survives a restart (mirrors
+   * `WorkspaceManager.persist()`); `pty` sessions are skipped — there's no
+   * `backendSessionId` to reattach to. Called after every mutation touching a
+   * persisted field; each is low-frequency, so no batching/debounce. */
   private persist(): void {
     if (!this.driver.caps.survivesDaemonRestart) return;
     const entries: PersistedSession[] = [];
@@ -711,8 +774,6 @@ export class SessionManager {
         createdAt: info.createdAt,
         cols: managed.cols,
         rows: managed.rows,
-        // `undefined` is dropped by JSON.stringify, so non-team entries keep
-        // their exact pre-teams shape on disk.
         nativeId: managed.nativeId,
       });
     }
@@ -729,7 +790,7 @@ export class SessionManager {
   }
 }
 
-/** `process.env` sem `undefined` + overrides do adapter + TERM correto. */
+/** `process.env` without `undefined` values + adapter overrides + correct TERM. */
 function buildEnv(extra?: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
