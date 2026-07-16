@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "cross-env MOIDE_DIR_NAME=moide-dev tauri dev",
-    "dev:ui": "cross-env MOIDE_DIR_NAME=moide-dev concurrently -k -n daemon,web -c yellow,cyan \"pnpm --filter @moide/agent-host dev\" \"vite\"",
+    "dev": "cross-env MOIDE_DEV=1 tauri dev",
+    "dev:ui": "cross-env MOIDE_DEV=1 concurrently -k -n daemon,web -c yellow,cyan \"pnpm --filter @moide/agent-host dev\" \"vite\"",
     "build:ui": "vite build",
     "prepare-sidecar": "node src-tauri/scripts/prepare-sidecar.mjs",
     "tauri": "tauri",

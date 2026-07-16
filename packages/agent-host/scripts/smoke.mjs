@@ -16,9 +16,11 @@ import { APP_DIR_NAME } from '@moide/protocol';
 
 function configDir() {
   const home = os.homedir();
-  // Mirror config.ts: `MOIDE_DIR_NAME` isolates dev (`moide-dev`, set by the
-  // `daemon`/`dev` scripts) from prod (`moide`), and per-worktree instances.
-  const dirName = process.env.MOIDE_DIR_NAME?.trim() || APP_DIR_NAME;
+  // Smoke is a dev tool: default to the DEV config dir (`<app>-dev`, where
+  // `pnpm daemon`/`pnpm dev` publish daemon.json) so a bare `pnpm smoke` hits
+  // the daemon you actually started. `MOIDE_DIR_NAME` still wins for smoking
+  // a worktree instance (or prod, explicitly: MOIDE_DIR_NAME=moide).
+  const dirName = process.env.MOIDE_DIR_NAME?.trim() || `${APP_DIR_NAME}-dev`;
   if (process.platform === 'win32') {
     return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), dirName);
   }

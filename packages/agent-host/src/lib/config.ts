@@ -10,14 +10,21 @@ import { APP_DIR_NAME, DAEMON_INFO_FILE, type DaemonInfo } from '@moide/protocol
  *   - macOS  : ~/Library/Application Support
  *   - Windows: %APPDATA% (Roaming)
  */
-/** The instance's directory/name token: `MOIDE_DIR_NAME` when a git-worktree
- * dev instance isolated itself (scripts/dev-instance.sh), else the base app
- * name. Sole source of the config-dir leaf *and* the tmux socket name, so both
- * always agree per instance. Read live (not cached) so it mirrors
- * `configDir()`'s own resolution — the var is set once at process start, but
- * keeping the two in lockstep avoids a subtle dev/prod mismatch. */
+/** The instance's directory/name token, by precedence: `MOIDE_DIR_NAME` when a
+ * git-worktree dev instance isolated itself (scripts/dev-instance.sh) — an
+ * explicit name always wins; else `<app>-dev` when `MOIDE_DEV` is set (the
+ * dev/daemon npm scripts set the FLAG, not the name, precisely so they never
+ * clobber an instance's explicit name — that clobbering once broke
+ * dev-instance.sh); else the base app name (production). Sole source of the
+ * config-dir leaf *and* the tmux socket name, so both always agree per
+ * instance. Read live (not cached) so it mirrors `configDir()`'s own
+ * resolution. Must match the Rust side (`daemon_info` in lib.rs) and
+ * vite.config.ts's `daemonInfoPath`. */
 function instanceDirName(): string {
-  return process.env.MOIDE_DIR_NAME?.trim() || APP_DIR_NAME;
+  return (
+    process.env.MOIDE_DIR_NAME?.trim() ||
+    (process.env.MOIDE_DEV?.trim() ? `${APP_DIR_NAME}-dev` : APP_DIR_NAME)
+  );
 }
 
 export function configDir(): string {

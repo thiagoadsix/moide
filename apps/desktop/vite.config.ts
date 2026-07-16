@@ -29,7 +29,11 @@ function appDirName(): string {
  */
 function daemonInfoPath(): string {
   const home = os.homedir();
-  const dirName = process.env.MOIDE_DIR_NAME?.trim() || appDirName();
+  // Precedence mirrors agent-host config.ts: explicit instance name >
+  // MOIDE_DEV flag (`<app>-dev`) > base app name.
+  const dirName =
+    process.env.MOIDE_DIR_NAME?.trim() ||
+    (process.env.MOIDE_DEV?.trim() ? `${appDirName()}-dev` : appDirName());
   let base: string;
   if (process.platform === 'win32') {
     base = process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming');
