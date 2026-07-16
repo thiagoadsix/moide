@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { slugBranch, type TeamInfo, type TeamMemberInfo, type TeamRole } from '@moide/protocol';
 import type { SessionBackendDriver } from '../backends/types.js';
-import { configDir, READY_SETTLE_MS, READY_TIMEOUT_MS, readJsonFile, writeJsonFile } from '../lib/config.js';
+import {
+  configDir,
+  READY_SETTLE_MS,
+  READY_TIMEOUT_MS,
+  readJsonFile,
+  SENDTEXT_MAX_BYTES,
+  writeJsonFile,
+} from '../lib/config.js';
 import { builtinRoleTemplates, renderInstruction } from '../lib/role-templates.js';
 import type { SessionManager, Subscriber } from './session-manager.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -254,13 +261,59 @@ export class TeamManager {
       if (!member.sessionId) continue;
       try {
         this.sessionManager.remove(member.sessionId);
-      } catch {
-        /* still running or already gone — leave it alone */
-      }
+      } catch {}
     }
     this.teams.delete(teamId);
     this.persist();
     this.broadcastAll({ type: 'team.removed', teamId });
+  }
+
+  /** Fans `text` out to every RUNNING member via `SessionManager.sendText` (the
+   * per-member CTL-02 path: sanitize + bracketed paste), collecting a per-member
+   * outcome. Never aborts on one failure; an ended team is a typed error, zero
+   * running members an empty result (absence). Oversized payloads are rejected
+   * up front — a message channel, not a file transfer. */
+  async broadcast(teamId: string, text: string): Promise<{ memberName: string; ok: boolean }[]> {
+    const managed = this.teams.get(teamId);
+    if (!managed) {
+      throw new TeamError('team_not_found', 'Team não encontrado.');
+    }
+    if (managed.info.status === 'ended') {
+      throw new TeamError('team_ended', 'Este team já foi encerrado.');
+    }
+    if (Buffer.byteLength(text, 'utf8') > SENDTEXT_MAX_BYTES) {
+      throw new TeamError('payload_too_large', 'Mensagem excede o tamanho máximo.');
+    }
+    const liveIds = new Set(
+      this.sessionManager
+        .list()
+        .filter((s) => s.status === 'running')
+        .map((s) => s.id),
+    );
+    const delivered: { memberName: string; ok: boolean }[] = [];
+    for (const member of managed.info.members) {
+      if (!member.sessionId || !liveIds.has(member.sessionId)) continue;
+      let ok = false;
+      try {
+        ok = await this.sessionManager.sendText(member.sessionId, text);
+      } catch {
+        ok = false;
+      }
+      delivered.push({ memberName: member.name, ok });
+    }
+    return delivered;
+  }
+
+  /** The status of the team a session belongs to, or `undefined` when it isn't a
+   * team member — the respawn route uses it to keep `ended` teams terminal
+   * (their members aren't respawnable). */
+  memberTeamStatus(sessionId: string): 'active' | 'ended' | undefined {
+    for (const managed of this.teams.values()) {
+      if (managed.info.members.some((m) => m.sessionId === sessionId)) {
+        return managed.info.status;
+      }
+    }
+    return undefined;
   }
 
   /** Best-effort front delivery as the member's FIRST message (TEAM-04), ready-gated
@@ -269,8 +322,6 @@ export class TeamManager {
   private async deliverFront(sessionId: string, front: string, memberName: string): Promise<void> {
     try {
       if (!this.driver.sendKeys) return;
-      const nativeId = this.sessionManager.backendNativeId(sessionId);
-      if (!nativeId) return;
       const outcome = await this.sessionManager.awaitFirstSettle(sessionId, {
         settleMs: READY_SETTLE_MS,
         timeoutMs: READY_TIMEOUT_MS,
@@ -280,7 +331,7 @@ export class TeamManager {
           `[team-manager] readiness timed out for member "${memberName}" — sending front anyway`,
         );
       }
-      await this.driver.sendKeys(nativeId, front);
+      await this.sessionManager.sendText(sessionId, front);
     } catch (err) {
       console.error(`[team-manager] front delivery to member "${memberName}" failed:`, err);
     }
