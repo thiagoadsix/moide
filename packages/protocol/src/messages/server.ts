@@ -63,6 +63,22 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     sessionId: z.string(),
     text: z.string(),
   }),
+  /** Reply to `session.sendText` — `ok:false` is benign absence (dead pane, a
+   * pty that couldn't take the input); caller mistakes come as typed `error`. */
+  z.object({
+    type: z.literal('session.sendText.result'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    ok: z.boolean(),
+  }),
+  /** Reply to `session.respawn` — `ok:false` when the pane is gone (killed, tmux
+   * server died); a successful resurrection also arrives as `session.updated`. */
+  z.object({
+    type: z.literal('session.respawn.result'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    ok: z.boolean(),
+  }),
   z.object({ type: z.literal('session.updated'), session: SessionInfoSchema }),
   z.object({ type: z.literal('session.removed'), sessionId: z.string() }),
   z.object({
@@ -136,6 +152,14 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
    * `spawnStatus`, or `status` flipping to `ended`). */
   z.object({ type: z.literal('team.updated'), team: TeamInfoSchema }),
   z.object({ type: z.literal('team.removed'), teamId: z.string() }),
+  /** Reply to `team.broadcast` — one entry per RUNNING member at fan-out time
+   * (empty `delivered` when the team had zero running members). */
+  z.object({
+    type: z.literal('team.broadcast.result'),
+    requestId: z.string(),
+    teamId: z.string(),
+    delivered: z.array(z.object({ memberName: z.string(), ok: z.boolean() })),
+  }),
   /** Live progress while a `team.suggest` drafts — one summarized step of
    * what the drafting agent is doing right now. `kind` is a stable slug the
    * UI translates (`context`, `started`, `reading`, `searching`, `running`,

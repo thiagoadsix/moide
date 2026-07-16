@@ -70,6 +70,26 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     requestId: z.string(),
     sessionId: z.string(),
   }),
+  /** Delivers `text` to a session's pane and submits it (trailing Enter),
+   * multiline-safe via bracketed paste. Answered with `session.sendText.result`;
+   * `ok:false` (no typed error) when the backend can't take detached input. */
+  z.object({
+    type: z.literal('session.sendText'),
+    requestId: z.string(),
+    sessionId: z.string(),
+    text: z.string(),
+  }),
+  /** Sends the adapter's interrupt byte sequence to a session — fire-and-forget,
+   * no reply (same posture as `session.input`). */
+  z.object({ type: z.literal('session.interrupt'), sessionId: z.string() }),
+  /** Respawns an EXITED tmux session's pane in place (tmux reruns the original
+   * argv). Answered with `session.respawn.result`; typed errors for a running
+   * session, a pty backend, or an ended team. */
+  z.object({
+    type: z.literal('session.respawn'),
+    requestId: z.string(),
+    sessionId: z.string(),
+  }),
   /** Creates a git worktree on `branch` (off `baseBranch`, defaults to the
    * repo's current branch) and launches a linked session inside it. The
    * worktree's path is computed by the daemon, always under
@@ -163,6 +183,15 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
    * Sessions tab, where `workspace.remove` already handles it. Broadcasts
    * `team.removed`. */
   z.object({ type: z.literal('team.remove'), teamId: z.string() }),
+  /** Fans `text` out to every RUNNING member of a team (the per-member
+   * `session.sendText` path). Answered with `team.broadcast.result` carrying a
+   * per-member delivery outcome; partial failures don't abort the fan-out. */
+  z.object({
+    type: z.literal('team.broadcast'),
+    requestId: z.string(),
+    teamId: z.string(),
+    text: z.string(),
+  }),
   /** Asks the daemon to draft a team composition (workers + fronts + lead
    * briefing) from user-supplied context: repo-relative/absolute file paths
    * and/or http(s) links. Answered with `team.suggestion` or a typed `error`
