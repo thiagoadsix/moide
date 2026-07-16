@@ -12,6 +12,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | Etapa | Folder | Scope (one line) | Depends on | Status |
 |---|---|---|---|---|
 | 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | ✅ Shipped 2026-07-15 ([tasks](01-team-core/tasks.md)) |
+| 1b · Adopt workspace | [`team-adopt-workspace/`](team-adopt-workspace/spec.md) | Team can run in an EXISTING workspace, not only a fresh `team/<slug>` — spec-driven: author specs in a worktree, run the team THERE (one branch, no merge phase) | 1 | 📋 Spec + design draft — awaiting approval |
 | 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | ✅ Shipped 2026-07-16 ([tasks](02-observability/tasks.md)) |
 | 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | ✅ Shipped 2026-07-16 ([tasks](03-control/tasks.md)) |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
@@ -95,6 +96,12 @@ A team anchors to a **workspace** — the concept moIDE already has (workspace =
 via `workspace-manager` + `lib/git.ts`). The whole team (lead + workers + reviewer) runs **inside
 that single worktree**; isolation comes from **disjoint file ownership** (the fronts the
 auto-composition derives from the task graph), not from git.
+
+That worktree can be **freshly minted** (`team/<slug>` off a base branch) OR an **existing
+workspace the user adopts** (etapa 1b): the spec-driven flow is author specs in a worktree, then
+run the team THERE — implementation lands on that same branch, one diff, no merge phase. A
+workspace carries no session reference (N sessions per worktree, matched by `cwd`), so team members
+coexist with whatever session is already there.
 
 Why not worktree-per-member (the prior-art default): N worktrees = N × disk + N × `pnpm install`
 (node_modules per checkout — heavy in a pnpm workspace), a merge phase at the end that just moves
