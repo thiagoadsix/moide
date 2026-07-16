@@ -11,13 +11,14 @@ import {
   ensureTranscriptsDir,
   IDLE_AFTER_MS,
   readJsonFile,
+  SENDTEXT_MAX_BYTES,
   sessionUsageFilePath,
   sessionsFilePath,
   tmuxExitStatusFilePath,
   transcriptFilePath,
   writeJsonFile,
 } from '../lib/config.js';
-import { createBelScanner } from '../lib/term-scan.js';
+import { createBelScanner, sanitizeTextPayload } from '../lib/term-scan.js';
 import { createTitleWatcher } from '../watchers/title-watcher.js';
 
 /** Max scrollback kept per session for replay-on-attach (~200 KB). */
@@ -99,6 +100,9 @@ export class SessionError extends Error {
 export class SessionManager {
   private sessions = new Map<string, ManagedSession>();
   private settleWaiters = new Map<string, Set<SettleWaiter>>();
+  /** Sessions with an in-flight respawn, so a double-click can't fire a second
+   * `respawn-pane -k` that would kill the freshly restarted process. */
+  private respawning = new Set<string>();
   /** ONE idle-demotion sweep for all sessions — never a timer per session.
    * `unref()` so it never keeps the daemon process alive on its own. */
   private readonly activitySweepTimer = setInterval(
@@ -582,10 +586,17 @@ export class SessionManager {
       }
     }
 
-    /** OSC title-watching is gated on the adapter's `dynamicTitle` opt-in: a
-     * raw shell's themed prompt re-emits its own OSC title on every redraw,
-     * which would clobber the assigned session name. */
-    const dynamicTitle = this.adapters.get(info.adapterId)?.dynamicTitle === true;
+    this.wireBackend(id, managed, session);
+    this.persist();
+  }
+
+  /** Wires a backend session's output/exit/title streaming into an existing
+   * `ManagedSession` — shared by `register()` (fresh spawn/reattach) and
+   * `respawn()` (resurrection re-attach), so the streaming plumbing lives once.
+   * OSC title-watching stays gated on the adapter's `dynamicTitle` opt-in (a
+   * raw shell re-emits its own OSC title on every redraw, clobbering the name). */
+  private wireBackend(id: string, managed: ManagedSession, session: BackendSession): void {
+    const dynamicTitle = this.adapters.get(managed.info.adapterId)?.dynamicTitle === true;
     const titleWatcher = dynamicTitle
       ? createTitleWatcher((title) => {
           if (managed.info.title === title) return;
@@ -595,7 +606,6 @@ export class SessionManager {
         })
       : null;
     if (titleWatcher) managed.disposers.push(titleWatcher.dispose);
-
     managed.disposers.push(
       session.onData((data) => {
         this.appendBuffer(managed, data);
@@ -605,10 +615,7 @@ export class SessionManager {
         for (const sub of managed.subscribers) sub(msg);
       }),
     );
-
     managed.disposers.push(session.onExit((exitCode) => this.finalizeExit(id, exitCode)));
-
-    this.persist();
   }
 
   /** Transitions a session to `exited` exactly once — shared by the
@@ -686,6 +693,47 @@ export class SessionManager {
     }
   }
 
+  /** Delivers a message to a session and submits it — sanitized, size-capped.
+   * tmux rides the driver's bracketed-paste `sendKeys` (multiline-safe); pty
+   * writes it with a trailing Enter. Returns delivered-ok: `false` (never a
+   * throw) when the target can't take detached input (dead pane, exited pty);
+   * only an oversized payload throws the typed `payload_too_large`. */
+  async sendText(sessionId: string, text: string): Promise<boolean> {
+    const managed = this.mustGet(sessionId);
+    const clean = sanitizeTextPayload(text);
+    if (Buffer.byteLength(clean, 'utf8') > SENDTEXT_MAX_BYTES) {
+      throw new SessionError('payload_too_large', 'Mensagem excede o tamanho máximo.');
+    }
+    if (this.driver.sendKeys && managed.nativeId) {
+      try {
+        await this.driver.sendKeys(managed.nativeId, clean);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (managed.session) {
+      managed.session.write(`${clean}\r`);
+      return true;
+    }
+    return false;
+  }
+
+  /** Sends the session adapter's interrupt byte sequence (default 0x03, Claude
+   * Code ESC) — fire-and-forget, no reply, no activity mutation (the transcript
+   * going quiet demotes to idle by the normal rules). Unknown/dead sessions are
+   * a silent no-op, matching `input()`'s posture. */
+  interrupt(sessionId: string): void {
+    const managed = this.sessions.get(sessionId);
+    if (!managed) return;
+    const seq = this.adapters.get(managed.info.adapterId)?.interruptSequence ?? '\x03';
+    if (this.driver.sendBytes && managed.nativeId) {
+      void this.driver.sendBytes(managed.nativeId, seq).catch(() => {});
+    } else {
+      managed.session?.write(seq);
+    }
+  }
+
   /** Writes a dropped file's bytes to a temp path and returns it — the browser
    * hands the UI a path-less `File` blob, so this is the only way to give the
    * PTY an openable path. `name` is client-supplied: only its basename is
@@ -734,6 +782,53 @@ export class SessionManager {
       throw new SessionError('session_exited', 'A sessão já foi encerrada.');
     }
     managed.session.kill();
+  }
+
+  /** Resurrects an EXITED session in place: re-runs the original argv via the
+   * driver (scrollback + transcript preserved), re-attaches a client, and flips
+   * `exited → running` (exitCode cleared, activity/BEL scanner reset so the
+   * first new output re-derives state). Serialized per session so a double-click
+   * can't fire a second `respawn-pane -k`. The `.exit` file is removed BEFORE
+   * respawn, so a daemon crash mid-flow can't resurrect a ghost at boot. Returns
+   * `false` (never a throw) when the pane is gone; typed errors for a running
+   * session or a backend without respawn (pty). */
+  async respawn(sessionId: string): Promise<boolean> {
+    const managed = this.mustGet(sessionId);
+    if (managed.info.status !== 'exited') {
+      throw new SessionError('session_running', 'A sessão ainda está ativa.');
+    }
+    const driverRespawn = this.driver.respawn?.bind(this.driver);
+    const driverReattach = this.driver.reattach?.bind(this.driver);
+    const name = managed.backendSessionId;
+    if (!driverRespawn || !driverReattach || !name) {
+      throw new SessionError('respawn_unavailable', 'Este backend não suporta respawn.');
+    }
+    if (this.respawning.has(sessionId)) return false;
+    this.respawning.add(sessionId);
+    try {
+      fs.rmSync(tmuxExitStatusFilePath(name), { force: true });
+      await driverRespawn(name);
+      const session = driverReattach(name, managed.cols, managed.rows);
+      if (!session) return false;
+      managed.session = session;
+      managed.nativeId = session.nativeId ?? managed.nativeId;
+      managed.belScanner = undefined;
+      managed.info = {
+        ...managed.info,
+        status: 'running',
+        exitCode: null,
+        activity: undefined,
+        lastOutputAt: undefined,
+      };
+      this.wireBackend(sessionId, managed, session);
+      this.persist();
+      this.broadcastAll({ type: 'session.updated', session: managed.info });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.respawning.delete(sessionId);
+    }
   }
 
   /** Resolves once the session actually exits, or after `timeoutMs` (logs and
