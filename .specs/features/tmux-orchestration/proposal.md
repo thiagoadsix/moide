@@ -12,7 +12,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | Etapa | Folder | Scope (one line) | Depends on | Status |
 |---|---|---|---|---|
 | 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | ✅ Shipped 2026-07-15 ([tasks](01-team-core/tasks.md)) |
-| 2 · Observability | `02-observability/` | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | — |
+| 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | 📋 Spec + design + tasks draft — awaiting approval |
 | 3 · Control | `03-control/` | send to one · broadcast · interrupt · respawn from the UI | 1 | — |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
 | 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
@@ -70,7 +70,9 @@ Three tiers, poll-free where possible. "What is being done" + "what was done", p
    the current window — our members are single-window detached sessions, so their window is
    always current and `alert-activity`/`alert-silence` may never fire. Derive working/silence
    from **pipe-pane transcript file growth** instead (tier 1 already creates it): file growing =
-   working, no growth for N s = idle. Fewer moving parts, no tmux alert machinery.
+   working, no growth for N s = idle. Fewer moving parts, no tmux alert machinery. Attention
+   ("agent wants input") rides the same bytes: BEL in the stream, EXCLUDING OSC-terminator BELs
+   (`ESC ] … BEL` title updates) — best-effort, only when the agent actually emits a bell.
 3. **Snapshot** — `capture-pane` for a live thumbnail of every agent in a grid, no attach needed.
 
 **"What was done"** = persisted transcript (pipe-pane log + scrollback) **+ the workspace branch
@@ -179,16 +181,26 @@ and detects, it appears in every picker automatically.
   create time (`-PF '#{session_id}'`). Names are for humans/attachCommand only.
 - **Inside a pane, plain `tmux` self-resolves the private socket** via `$TMUX`; `$TMUX_PANE` gives
   the pane ID. Role templates and in-pane scripts never hardcode `-L moide`.
-- `pipe-pane -I` exists as an alternative input-injection path (writes to the pane as if typed).
+- **`pipe-pane -o` is a TOGGLE** (wiki: "starting if it is not already started, otherwise
+  stopping it") — a pipe armed before a daemon restart survives it, so `-o` on re-arm would turn
+  the transcript OFF. Arm/re-arm is always stop-then-start (bare `pipe-pane`, then the start form).
+- `pipe-pane -I` exists as an alternative input-injection path (writes to the pane as if typed);
+  `send-keys -H` sends keys as hex (control chars without key-name games).
+- **Never-attached sessions keep their spawn geometry** (`default-size`, 80x24 unless `-x/-y` at
+  create) — `capture-pane` previews of detached members render at that size; honest, not a bug.
 - Validate the generated private tmux.conf with `source-file -n` (parse-only) in tests/doctor.
 
 ## Control mode (`-CC`): reconsider — but only here
 
-We rejected `-CC` for *single-pane embedding* (correct — it fights xterm.js). For a **multi-agent
-feed** it is the natural fit: one control client multiplexes `%output` for ALL panes + lifecycle
-`%`-notifications over a single connection, instead of N `pipe-pane` files + N hooks. Worth a spike.
-Keep `pipe-pane` + hooks as the simple fallback. (Notifications never appear inside a `%begin/%end`
-output block — safe to parse.) Two features make the spike stronger (wiki Control Mode):
+We rejected `-CC` for *single-pane embedding* (correct — it fights xterm.js). For a multi-agent
+feed it LOOKED like the natural fit — but etapa-2 research (2026-07-16) found the killer
+constraint on the wiki: **`%output` flows only for the control client's ATTACHED session** ("Any
+output in any pane in any window in the attached session"). Our members are separate sessions
+(etapa-1 thesis), so one event bus per team is impossible — it degrades to one control client per
+member, which is no better than one `pipe-pane` file per member (and worse: octal-unescape,
+`%begin/%end` parsing, pause bookkeeping). Etapa 2 therefore ships on pipe-pane files; the spike
+below stays only for a hypothetical single-session-many-panes future. Two features would make that
+spike workable (wiki Control Mode):
 **flow control** (`refresh-client -f pause-after=N`, `%extended-output` with lag, `%pause`/
 `%continue`, `refresh-client -A` to resume/disable per pane) solves slow-consumer backpressure;
 **format subscriptions** (`refresh-client -B name:%*:format` → `%subscription-changed`, at most
