@@ -86,6 +86,10 @@ export interface SessionBackendDriver {
    * reconnected to, so it isn't a blank terminal — empty string (never a
    * throw) if unavailable. Only meaningful alongside `reattach`. */
   captureScrollback?(backendSessionId: string): Promise<string>;
+  /** Absolute path of the session's append-only transcript file, keyed by
+   * `BackendSession.backendSessionId` (the session NAME). Omitted ⇒ the
+   * backend keeps no transcripts (`pty` must not implement it). */
+  transcriptPath?(backendSessionId: string): string;
   /** The exact shell command a user can run in a plain terminal to attach the
    * same live session (`SessionInfo.attachCommand`). Only meaningful for a
    * driver whose `caps.externalAttach` is true (tmux); omitted on `pty`, whose
