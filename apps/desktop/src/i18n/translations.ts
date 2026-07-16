@@ -230,6 +230,10 @@ const en: Dict = {
   'teams.wizard.project.label': 'Project',
   'teams.wizard.project.placeholder': 'Pick a project',
   'teams.wizard.project.empty': 'No projects yet — register one in the Sessions tab first.',
+  'teams.wizard.source.new': 'New worktree',
+  'teams.wizard.source.existing': 'Existing workspace',
+  'teams.wizard.source.placeholder': 'Pick a workspace…',
+  'teams.wizard.source.empty': 'No workspaces in this project yet.',
   'teams.wizard.members.label': 'Agents',
   /** Roles are fixed chairs (one lead + one reviewer, always) — only workers come and go. */
   'teams.wizard.members.hint':
@@ -645,6 +649,10 @@ const ptBR: Dict = {
   'teams.wizard.project.label': 'Projeto',
   'teams.wizard.project.placeholder': 'Escolha um projeto',
   'teams.wizard.project.empty': 'Nenhum projeto ainda — registre um na aba Sessões primeiro.',
+  'teams.wizard.source.new': 'Nova worktree',
+  'teams.wizard.source.existing': 'Workspace existente',
+  'teams.wizard.source.placeholder': 'Escolha um workspace…',
+  'teams.wizard.source.empty': 'Nenhum workspace neste projeto ainda.',
   'teams.wizard.members.label': 'Agentes',
   'teams.wizard.members.hint':
     'Fan-out é a única topologia: o lead coordena e o reviewer revisa — ambos fixos; workers executam em paralelo.',

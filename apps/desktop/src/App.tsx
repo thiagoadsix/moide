@@ -77,7 +77,12 @@ export interface CreateTeamMemberOpts {
 export interface CreateTeamOpts {
   name: string;
   repoPath: string;
-  baseBranch: string;
+  /** New-worktree source — mint `team/<slug>` off this branch; exclusive with
+   * `workspaceId`. */
+  baseBranch?: string;
+  /** Adopt-workspace source — run the team in this existing workspace;
+   * exclusive with `baseBranch`. */
+  workspaceId?: string;
   members: CreateTeamMemberOpts[];
 }
 
@@ -693,6 +698,7 @@ export default function App() {
       name: opts.name,
       repoPath: opts.repoPath,
       baseBranch: opts.baseBranch,
+      workspaceId: opts.workspaceId,
       members: opts.members,
     });
     return promise;
@@ -1087,6 +1093,7 @@ export default function App() {
           onOpenChange={setTeamWizardOpen}
           projects={projects}
           branches={branches}
+          workspaces={workspaces}
           teams={teams}
           settings={settings}
           onFetchBranches={fetchBranches}

@@ -22,6 +22,7 @@ import {
   type ProjectInfo,
   type TeamInfo,
   type TeamRole,
+  type WorkspaceInfo,
 } from '@moide/protocol';
 import { isTauriEnv } from '../../lib/daemon';
 import type {
@@ -134,6 +135,7 @@ interface Props {
   onOpenChange(open: boolean): void;
   projects: ProjectInfo[];
   branches: string[];
+  workspaces: WorkspaceInfo[];
   teams: TeamInfo[];
   settings: AppSettings;
   onFetchBranches(repoPath: string): void;
@@ -157,12 +159,15 @@ const SUGGEST_PROGRESS_KINDS = new Set([
 ]);
 
 export function TeamWizard(props: Props) {
-  const { open, projects, branches, teams, settings } = props;
+  const { open, projects, branches, workspaces, teams, settings } = props;
   const { t, locale } = useI18n();
 
   const [teamName, setTeamName] = useState('');
   const [repoPath, setRepoPath] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
+  /** Worktree source: mint a fresh `team/<slug>` or adopt an existing workspace. */
+  const [source, setSource] = useState<'new' | 'existing'>('new');
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
   const [members, setMembers] = useState<MemberDraft[]>(defaultMembers);
   /** Member whose focus editor (task + instruction) currently replaces the
    * form view — `null` shows the form. */
@@ -193,6 +198,8 @@ export function TeamWizard(props: Props) {
     setTeamName(generateRandomName());
     setRepoPath(projects.length === 1 ? projects[0].repoPath : '');
     setBaseBranch(settings.git.defaultBaseBranch ?? '');
+    setSource('new');
+    setSelectedWorkspaceId('');
     setMembers(defaultMembers());
     setEditingKey(null);
     setContextItems([]);
@@ -271,7 +278,7 @@ export function TeamWizard(props: Props) {
    * can't; non-macOS falls back to the plugin picker. Picked paths inside the
    * chosen repo are stored repo-relative, so chips stay short. */
   const attachContextFiles = async () => {
-    const defaultPath = repoPath.trim() || undefined;
+    const defaultPath = adoptedWorkspace?.worktreePath ?? (repoPath.trim() || undefined);
     let paths: string[];
     try {
       const picked = await invoke<string[] | null>('pick_files_showing_hidden', {
@@ -355,10 +362,15 @@ export function TeamWizard(props: Props) {
     });
   };
 
+  const projectWorkspaces = workspaces.filter((w) => w.repoPath === repoPath.trim());
+  const adoptedWorkspace =
+    source === 'existing' ? projectWorkspaces.find((w) => w.id === selectedWorkspaceId) : undefined;
+
   const canSubmit =
     !submitting &&
     teamName.trim() !== '' &&
     repoPath.trim() !== '' &&
+    (source === 'new' || adoptedWorkspace !== undefined) &&
     members.length > 0 &&
     members.every((m) => m.name.trim() !== '');
 
@@ -386,7 +398,8 @@ export function TeamWizard(props: Props) {
     const result = await props.onCreateTeam({
       name: teamName.trim(),
       repoPath: repoPath.trim(),
-      baseBranch: baseBranch.trim(),
+      baseBranch: source === 'new' ? baseBranch.trim() : undefined,
+      workspaceId: source === 'existing' ? selectedWorkspaceId : undefined,
       members: members.map((m) => ({
         name: m.name.trim(),
         role: m.role,
@@ -428,10 +441,13 @@ export function TeamWizard(props: Props) {
   const teamSlug = uniqueSlug(slugBranch(teamName), (candidate) =>
     teams.some((team) => team.branch === `team/${candidate}`),
   );
-  const teamBranch = `team/${teamSlug}`;
-  const worktreePath = settings.git.worktreesDir
-    ? joinPath(settings.git.worktreesDir, repoBasename(repoPath), slugBranch(teamBranch))
-    : joinPath(repoPath, '.worktrees', slugBranch(teamBranch));
+  const newBranch = `team/${teamSlug}`;
+  const teamBranch = adoptedWorkspace ? adoptedWorkspace.branch : newBranch;
+  const worktreePath = adoptedWorkspace
+    ? adoptedWorkspace.worktreePath
+    : settings.git.worktreesDir
+      ? joinPath(settings.git.worktreesDir, repoBasename(repoPath), slugBranch(newBranch))
+      : joinPath(repoPath, '.worktrees', slugBranch(newBranch));
   const baseDisplay = trimmedBaseBranch || t('teams.wizard.plan.baseCurrent');
 
   /** The exact default the daemon would render for this member right now —
@@ -664,23 +680,69 @@ export function TeamWizard(props: Props) {
             </div>
 
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Label className={fieldLabelClass}>{t('workspace.form.baseBranch.label')}</Label>
-              <Select value={trimmedBaseBranch} onValueChange={setBaseBranch}>
-                <SelectTrigger
-                  size="sm"
-                  className="w-full bg-muted text-[12.5px] dark:bg-muted"
-                  aria-label={t('workspace.form.baseBranch.label')}
+              <div className="flex items-center gap-1 self-start rounded-sm border border-border bg-muted p-0.5 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setSource('new')}
+                  className={cn(
+                    'cursor-pointer rounded-[3px] px-2 py-0.5 transition-colors',
+                    source === 'new'
+                      ? 'bg-background text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
-                  <SelectValue placeholder={t('workspace.form.baseBranch.placeholder')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {baseBranchOptions.map((item) => (
-                    <SelectItem key={item} value={item}>
-                      {item}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                  {t('teams.wizard.source.new')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSource('existing')}
+                  className={cn(
+                    'cursor-pointer rounded-[3px] px-2 py-0.5 transition-colors',
+                    source === 'existing'
+                      ? 'bg-background text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {t('teams.wizard.source.existing')}
+                </button>
+              </div>
+              {source === 'new' ? (
+                <Select value={trimmedBaseBranch} onValueChange={setBaseBranch}>
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full bg-muted text-[12.5px] dark:bg-muted"
+                    aria-label={t('workspace.form.baseBranch.label')}
+                  >
+                    <SelectValue placeholder={t('workspace.form.baseBranch.placeholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {baseBranchOptions.map((item) => (
+                      <SelectItem key={item} value={item}>
+                        {item}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : projectWorkspaces.length === 0 ? (
+                <p className={hintClass}>{t('teams.wizard.source.empty')}</p>
+              ) : (
+                <Select value={selectedWorkspaceId} onValueChange={setSelectedWorkspaceId}>
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full bg-muted text-[12.5px] dark:bg-muted"
+                    aria-label={t('teams.wizard.source.existing')}
+                  >
+                    <SelectValue placeholder={t('teams.wizard.source.placeholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projectWorkspaces.map((w) => (
+                      <SelectItem key={w.id} value={w.id}>
+                        {w.branch}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
           </div>
 
@@ -966,7 +1028,9 @@ export function TeamWizard(props: Props) {
                   tabIndex={0}
                   aria-label={t('teams.wizard.plan.workspaceSection')}
                 >
-                  {`git worktree add ${worktreePath} -b ${teamBranch}   # base: ${baseDisplay}`}
+                  {adoptedWorkspace
+                    ? `# adopt existing worktree: ${worktreePath}   (branch ${teamBranch})`
+                    : `git worktree add ${worktreePath} -b ${teamBranch}   # base: ${baseDisplay}`}
                 </pre>
 
                 <p className={planSectionLabelClass}>
