@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBelScanner, stripTerminalSequences } from '../term-scan.js';
+import { createBelScanner, sanitizeTextPayload, stripTerminalSequences } from '../term-scan.js';
 
 describe('createBelScanner', () => {
   it('fires on a naked BEL', () => {
@@ -71,5 +71,32 @@ describe('stripTerminalSequences', () => {
   it('tolerates an unterminated sequence at end of input', () => {
     expect(stripTerminalSequences('text\x1b[38;5')).toBe('text');
     expect(stripTerminalSequences('text\x1b]0;half')).toBe('text');
+  });
+});
+
+describe('sanitizeTextPayload', () => {
+  it('preserves plain multiline text with tabs', () => {
+    const text = 'line one\n\tindented\nline three';
+    expect(sanitizeTextPayload(text)).toBe(text);
+  });
+
+  it('strips a lone ESC byte', () => {
+    const out = sanitizeTextPayload('before\x1bafter');
+    expect(out).toBe('beforeafter');
+    expect(out).not.toContain('\x1b');
+  });
+
+  it('neutralizes a bracketed-paste terminator so no ESC survives', () => {
+    const out = sanitizeTextPayload('payload\x1b[201~ more');
+    expect(out).not.toContain('\x1b');
+    expect(out).toBe('payload[201~ more');
+  });
+
+  it('normalizes \\r\\n to \\n and drops lone \\r', () => {
+    expect(sanitizeTextPayload('a\r\nb\rc')).toBe('a\nbc');
+  });
+
+  it('keeps tabs but strips other C0 controls', () => {
+    expect(sanitizeTextPayload('a\tb\x07c\x03d')).toBe('a\tbcd');
   });
 });

@@ -77,6 +77,37 @@ function skipOsc(text: string, start: number): number {
 }
 
 /**
+ * Sanitizes a message payload before detached delivery to a pane: normalizes
+ * \r\n to \n, drops lone \r, strips C0 controls except \n and \t. Removing the
+ * ESC byte stops a pasted `ESC[201~` from escaping a bracketed-paste block and
+ * keeps behavior independent of tmux >=3.7 vis(3) paste sanitization. Interrupt
+ * bytes deliberately bypass this (they take the raw sendBytes path).
+ */
+export function sanitizeTextPayload(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '\r') {
+      if (text[i + 1] === '\n') {
+        out += '\n';
+        i += 2;
+      } else {
+        i += 1;
+      }
+      continue;
+    }
+    const code = text.charCodeAt(i);
+    if (code < 0x20 && code !== 0x0a && code !== 0x09) {
+      i += 1;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+/**
  * Returns a stateful scanner that reports whether a chunk contains a BEL
  * outside an OSC sequence. OSC-open state persists across chunks, so an OSC
  * title update split across reads never fires.
