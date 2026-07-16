@@ -2,7 +2,7 @@
 
 **Spec**: `.specs/features/tmux-orchestration/03-control/spec.md`
 **Design**: `.specs/features/tmux-orchestration/03-control/design.md`
-**Status**: Draft — awaiting approval
+**Status**: Shipped 2026-07-16 — T1–T13 landed (see git log); respawn exit-lifecycle fix (T13 e2e) folded into design §Research 15
 
 ## Testing posture (inherited from etapa 2)
 

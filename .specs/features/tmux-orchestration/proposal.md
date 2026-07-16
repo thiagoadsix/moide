@@ -13,7 +13,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 |---|---|---|---|---|
 | 1 · Team core | [`01-team-core/`](01-team-core/spec.md) | Team/Member protocol + TeamManager + wizard manual + roster básico + role instructions built-in | tmux-backend (shipped) | ✅ Shipped 2026-07-15 ([tasks](01-team-core/tasks.md)) |
 | 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | ✅ Shipped 2026-07-16 ([tasks](02-observability/tasks.md)) |
-| 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | 📋 Spec + design + tasks draft — awaiting approval |
+| 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | ✅ Shipped 2026-07-16 ([tasks](03-control/tasks.md)) |
 | 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
 | 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
 | 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
@@ -191,6 +191,12 @@ and detects, it appears in every picker automatically.
 - **Dead-pane ordering law**: tmux ≥3.3 rejects `pipe-pane` and ≥3.4 rejects `paste-buffer` on a
   dead pane — any flow touching a dead member goes respawn → re-arm pipe → paste, in that order.
   (The pipe itself survives death AND respawn — source-verified — so the re-arm is belt-and-braces.)
+- **A respawnable member must NOT be `kill-session`ed on exit** (etapa-3, e2e-discovered): with
+  `remain-on-exit on`, a program's exit leaves a *dead pane* the daemon can `respawn-pane`, but the
+  etapa-2 exit-reaping killed the session outright — nothing to revive. Fix: on natural exit,
+  **detach our attach client** (kill the pty, keep the session); reap the lingering dead pane on
+  `remove()` + a boot orphan-session sweep. User-kill still ends the session (flows via the client's
+  own exit, not the pane-died hook).
 - **`paste-buffer -p` always**: bracket codes are inserted "if the application has requested
   bracketed paste mode" — conditional, so it's atomic-paste for TUIs (multiline = ONE message)
   and a harmless no-op for plain shells. Use unique NAMED buffers (`-b`, exempt from

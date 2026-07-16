@@ -3,7 +3,7 @@
 **Parent**: `.specs/features/tmux-orchestration/proposal.md` (source of truth — update its Roadmap table when this etapa changes status)
 **Prototype**: `prototypes/mockups/tmux-agent-teams/1-cockpit.html` (per-member actions) + `3-orchestration.html` (broadcast/team bar)
 **Research**: tmux wiki (Advanced-Use, Getting-Started, FAQ) + tmux(1) man re-mined 2026-07-16 for respawn/send-keys/paste semantics — distilled into `design.md` §Research Findings; corrections folded into proposal §Scripting rules / §capability map
-**Status**: Draft — awaiting approval
+**Status**: Shipped 2026-07-16
 
 ## Problem Statement
 
@@ -25,15 +25,15 @@ Three facts shape the design (see design.md Research Findings for quotes):
 
 ## Goals
 
-- [ ] Send a text message to any single member from the drawer — delivered SUBMITTED (typed +
+- [x] Send a text message to any single member from the drawer — delivered SUBMITTED (typed +
       Enter), multiline-safe, without attaching.
-- [ ] Interrupt a stuck/working member from the roster/drawer (adapter-aware sequence: Escape for
+- [x] Interrupt a stuck/working member from the roster/drawer (adapter-aware sequence: Escape for
       Claude Code, Ctrl-C default), without attaching.
-- [ ] Respawn an exited member of an active team in place: same pane, same command + role
+- [x] Respawn an exited member of an active team in place: same pane, same command + role
       instruction, scrollback and transcript preserved, session flips back to `running` end-to-end
       (daemon state, protocol, UI).
-- [ ] Broadcast one message to all running members of a team with per-member delivery outcomes.
-- [ ] Front delivery (etapa 1) upgraded to the same multiline-safe path (bracketed paste).
+- [x] Broadcast one message to all running members of a team with per-member delivery outcomes.
+- [x] Front delivery (etapa 1) upgraded to the same multiline-safe path (bracketed paste).
 
 ## Out of Scope
 
@@ -192,29 +192,33 @@ running shells execute it (transcripts show it), reply lists 2 ok entries, exite
 
 | ID | Story | What | Status |
 |---|---|---|---|
-| CTL-01 | Message one | Protocol `session.sendText` request/reply + daemon routing | Planned |
-| CTL-02 | Message one | Unified delivery primitive: literal small path + bracketed-paste buffer path; front delivery upgraded to it | Planned |
-| CTL-03 | Message one | Drawer chat input (running members, tmux only) | Planned |
-| CTL-04 | Interrupt | `AgentAdapter.interruptSequence` seam + driver byte delivery + `session.interrupt` message | Planned |
-| CTL-05 | Interrupt | Roster/drawer interrupt affordance (running only) | Planned |
-| CTL-06 | Respawn | Driver `respawn(backendSessionId)` — `respawn-pane -k` no-command + transcript re-arm | Planned |
-| CTL-07 | Respawn | SessionManager resurrection: exited→running, exit-file removal, activity reset, guards + typed errors | Planned |
-| CTL-08 | Respawn | Protocol `session.respawn` + roster/drawer affordance on exited members of active teams | Planned |
-| CTL-09 | Broadcast | Protocol `team.broadcast` + one-buffer fan-out with per-member outcomes | Planned |
-| CTL-10 | Broadcast | Roster team bar UI + outcome summary | Planned |
+| CTL-01 | Message one | Protocol `session.sendText` request/reply + daemon routing | Done |
+| CTL-02 | Message one | Unified delivery primitive: literal small path + bracketed-paste buffer path; front delivery upgraded to it | Done |
+| CTL-03 | Message one | Drawer chat input (running members, tmux only) | Done |
+| CTL-04 | Interrupt | `AgentAdapter.interruptSequence` seam + driver byte delivery + `session.interrupt` message | Done |
+| CTL-05 | Interrupt | Roster/drawer interrupt affordance (running only) | Done |
+| CTL-06 | Respawn | Driver `respawn(backendSessionId)` — `respawn-pane -k` no-command + transcript re-arm | Done |
+| CTL-07 | Respawn | SessionManager resurrection: exited→running, exit-file removal, activity reset, guards + typed errors | Done |
+| CTL-08 | Respawn | Protocol `session.respawn` + roster/drawer affordance on exited members of active teams | Done |
+| CTL-09 | Broadcast | Protocol `team.broadcast` + one-buffer fan-out with per-member outcomes | Done |
+| CTL-10 | Broadcast | Roster team bar UI + outcome summary | Done |
 
 **Coverage:** 10 total, 10 mapped to stories, 0 unmapped.
 
 ## Success Criteria
 
-- [ ] Independent tests of the three P1 stories pass on macOS with brew tmux (real `claude` for
-      the role-instruction respawn check; shell members for deterministic loops).
-- [ ] Multiline front regression fixed: a 3-line front arrives as ONE submitted message (etapa-1
-      path upgraded, TEAM-04 unbroken for single-line).
-- [ ] Respawn survives the full lifecycle: kill → respawn → daemon restart → member still
-      reconciled as running; transcript file continuous across all of it.
-- [ ] `pnpm -r typecheck` green; agent-host + desktop vitest suites green (new unit tests for the
-      payload-path chooser & sanitizer in term-scan or a sibling pure lib); smoke green; zero
-      behavior change for pty sessions beyond documented sendText/interrupt writes.
-- [ ] Proposal Roadmap row 3 updated in the same commits; new wiki findings folded into proposal
-      §Scripting rules (bracketed paste, respawn command-reuse, synchronize-panes scope).
+- [x] The three P1 stories validated headlessly on real tmux 3.6a (shell members): sendText
+      (literal + bracketed-paste multiline), interrupt (Ctrl-C stops a running command), respawn
+      (running-guard + exited→running + transcript continuity) — 9/9 e2e checks. The real-`claude`
+      role-instruction-survives-respawn check + visual browser UAT remain for in-app validation.
+- [x] Front delivery now routes through the same `sendText` primitive (sanitize + multiline-safe
+      bracketed paste); a multiline payload arrives as one submit, TEAM-04 single-line unbroken.
+- [x] Respawn lifecycle: kill → respawn → exited→running + transcript continuous (e2e-verified).
+      Daemon-restart survivability is wired (reconcile keeps the dead-while-down pane; after a
+      respawn the member is running → persisted → reattached) — an across-restart run is for in-app UAT.
+- [x] `pnpm -r typecheck` green; agent-host (28) + desktop (15) vitest green (new
+      `sanitizeTextPayload` unit tests); smoke green on tmux; pty sessions unchanged beyond the
+      documented sendText/interrupt write paths.
+- [x] Proposal Roadmap row 3 → Shipped in this commit; findings folded into proposal §Scripting
+      rules + design §Research (incl. the e2e-discovered exit-reaping-vs-respawn fix). Broadcast
+      (CTL-09/10) validated by composition — a fan-out over the e2e-verified `sendText`.

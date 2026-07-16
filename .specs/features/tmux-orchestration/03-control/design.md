@@ -1,7 +1,7 @@
 # Control (etapa 3) — Design
 
 **Spec**: `.specs/features/tmux-orchestration/03-control/spec.md`
-**Status**: Draft — awaiting approval
+**Status**: Shipped 2026-07-16
 
 ---
 
@@ -24,8 +24,9 @@ source (master + 3.2a tag) because the docs are silent; CH = CHANGES file. Quote
    ("pane … still active", SRC). We pass `-k` but ALSO guard on our own `status === 'exited'` —
    `-k` must never be what kills a healthy process (double-respawn race).
 4. **Scrollback survives respawn; visible screen is wiped** — SRC: respawn calls `screen_reinit()`
-   which clears only visible rows, `hsize` (history) preserved. Empirically UNVERIFIED — T-final
-   validates ("what was done" stays reachable).
+   which clears only visible rows, `hsize` (history) preserved. VERIFIED (e2e 2026-07-16): the
+   transcript file kept both pre-death and post-respawn output across a respawn ("what was done"
+   stays reachable).
 5. **The transcript pipe SURVIVES death AND respawn** — SRC: `pipe_fd` closes only on pane destroy
    or an explicit `pipe-pane` call; the respawn path never touches it. BUT: "Do not allow
    pipe-pane on dead panes" (CH 3.3) and "paste-buffer into dead panes is an error" (CH 3.4) ⇒
@@ -64,6 +65,15 @@ source (master + 3.2a tag) because the docs are silent; CH = CHANGES file. Quote
 14. **tmux ≥3.7 passes pastes through `vis(3)`** (control chars sanitized unless `-S`, CH 3.7) —
     payloads containing ESC behave differently across versions. We sanitize control bytes out of
     message payloads ourselves (pure lib), making behavior version-independent.
+15. **The daemon must not `kill-session` a respawnable member on exit** (e2e-discovered 2026-07-16,
+    NOT from docs) — etapa-2's `applyBackendExit` reaped the pane via `kill-session` the instant a
+    program exited, so `respawn-pane` found nothing to revive (`respawn.result ok:false`). The
+    `remain-on-exit` dead pane IS the respawn substrate; killing it defeats respawn. Resolution: on
+    natural program-exit, DETACH the attach client (kill our pty, keep the session) — the dead pane
+    lingers, respawnable; reaping moves to `remove()` (`kill-session`) + a boot orphan-session
+    sweep, and `reconcile` keeps the dead-while-down pane (across-restart respawn). User-kill is
+    unaffected (it flows through the attach client's own exit, not the pane-died hook). This
+    reconciles etapa-2's exit lifecycle with etapa-3 respawn.
 
 ## Architecture Overview
 
@@ -220,6 +230,7 @@ graph TD
 | Respawn command | `respawn-pane` NO-command + `-k` | tmux re-runs the original argv with session env re-merged (Research 1/2) — zero command persistence/reconstruction; `-k` guarded by our own `exited` check (Research 3) |
 | Respawn vs re-create | same pane, never new-session | Scrollback + transcript + `$id` + tags survive; a new session would orphan all etapa-1/2 state |
 | Members killed via kill-session | NOT respawnable (`ok:false`) | The pane is gone — only process-death under `remain-on-exit` leaves one; honest failure beats fake resurrection |
+| Exit reaping vs respawn | detach the client on exit, keep the dead pane; reap on `remove()` + boot orphan-sweep | `kill-session` on exit would destroy the respawn substrate (Research 15, e2e-discovered) |
 | Transcript on respawn | re-arm stop-then-start AFTER respawn, though the pipe survives | Pipe survival is SRC-verified but undocumented (Research 5); re-arm is idempotent belt-and-braces — and MUST NOT run while the pane is dead (CH 3.3) |
 | Text injection primitive | send-keys/paste-buffer only; `pipe-pane -I` banned | `-I` closes the existing pipe = kills the transcript (Research 12) |
 | Bracketed paste | always `-p` | Conditional on the app's request (Research 9) — atomic paste for TUIs, no-op for shells; fixes multiline fronts retroactively |
