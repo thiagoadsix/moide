@@ -99,6 +99,10 @@ export interface AgentAdapter {
    * title on every redraw, which would otherwise clobber the assigned
    * session name — see `SessionManager.register()`. */
   dynamicTitle?: boolean;
+  /** Raw byte sequence the daemon writes to interrupt this agent
+   * (provider-blind); absent falls back to the daemon default 0x03 (Ctrl-C).
+   * Claude Code uses ESC (0x1b) to stop the current turn without killing the TUI. */
+  interruptSequence?: string;
 }
 
 export class AdapterUnavailableError extends Error {

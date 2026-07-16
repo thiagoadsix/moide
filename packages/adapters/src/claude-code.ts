@@ -22,7 +22,6 @@ const PERMISSION_MODE_FIELD: SettingsField = {
     { value: 'default' },
     { value: 'acceptEdits' },
     { value: 'plan' },
-    // Exact equivalent of --dangerously-skip-permissions.
     { value: 'bypassPermissions', dangerous: true },
   ],
 };
@@ -70,9 +69,7 @@ async function resolveClaudeBinary(): Promise<string | null> {
     const { stdout } = await execFileP(finder, ['claude'], { timeout: 4000 });
     const first = stdout.split(/\r?\n/).find((l) => l.trim().length > 0);
     if (first) return first.trim();
-  } catch {
-    // segue para os fallbacks
-  }
+  } catch {}
 
   const home = os.homedir();
   const candidates =
@@ -88,9 +85,7 @@ async function resolveClaudeBinary(): Promise<string | null> {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
       return candidate;
-    } catch {
-      // tenta o próximo
-    }
+    } catch {}
   }
   return null;
 }
@@ -107,14 +102,15 @@ async function readVersion(binaryPath: string): Promise<string | null> {
 export const claudeCodeAdapter: AgentAdapter = {
   id: 'claude-code',
   label: 'Claude Code',
-  // BYOK (fase 3): chave do usuário injetada aqui a partir do keychain do SO.
-  // Compliance Anthropic: autenticação de terceiros deve ser via API key.
+  /** BYOK (phase 3): the user's key is injected here from the OS keychain.
+   * Anthropic compliance: third-party auth must be via API key, never plaintext. */
   authEnvVars: ['ANTHROPIC_API_KEY'],
   settingsFields: [PERMISSION_MODE_FIELD, MODEL_FIELD, EFFORT_FIELD],
   docsUrl: DOCS_URL,
-  // Claude Code drives its own terminal title via OSC (`-n`, `/rename`),
-  // so the daemon tracks those updates as the live session title.
   dynamicTitle: true,
+  /** ESC stops Claude Code's current turn without killing the TUI — a raw 0x03
+   * would risk the process. See `AgentAdapter.interruptSequence`. */
+  interruptSequence: '\x1b',
 
   async detect() {
     const binaryPath = await resolveClaudeBinary();
@@ -141,10 +137,6 @@ export const claudeCodeAdapter: AgentAdapter = {
     if (!binaryPath) {
       throw new AdapterUnavailableError('claude-code', INSTALL_HINT);
     }
-    // `-n/--name`: sets the session's display name in Claude Code's own
-    // prompt box, `/resume` picker, and terminal title — the daemon's
-    // title-watcher then picks that same title back up via the standard
-    // OSC mechanism, so our UI and Claude Code's own state stay in sync.
     const args = opts.name ? ['-n', opts.name] : [];
     const permissionMode = opts.launchOptions?.permissionMode;
     if (permissionMode && permissionMode !== 'default') {
@@ -158,21 +150,9 @@ export const claudeCodeAdapter: AgentAdapter = {
     if (effort && effort !== 'default') {
       args.push('--effort', effort);
     }
-    // `--append-system-prompt` (see `DOCS_URL`) adds to — never replaces —
-    // Claude Code's own system prompt, so a role instruction can't strip
-    // built-in behavior. Skipped when empty: no flag beats an empty prompt.
     if (opts.roleInstruction) {
       args.push('--append-system-prompt', opts.roleInstruction);
     }
-    // Context-usage capture: for *this run only* (via `--settings`, which the
-    // user's global config isn't touched by) point the statusLine at a command
-    // that `tee`s the payload JSON — which already carries `context_window`
-    // usage — to the per-session file the daemon exposed via
-    // `MOIDE_STATUS_DIR`/`MOIDE_SESSION_ID`, AND pipes the same JSON on to the
-    // user's own statusLine command so their in-terminal statusline keeps
-    // rendering (we capture without stealing it). If they have none, discard.
-    // The shell Claude runs the command in expands the env vars. POSIX-only
-    // (`tee`); skipped on Windows.
     if (opts.captureUsage && process.platform !== 'win32') {
       const capture = 'tee "$MOIDE_STATUS_DIR/$MOIDE_SESSION_ID.json"';
       const original = readUserStatusLineCommand(opts.cwd);
@@ -196,7 +176,6 @@ export const claudeCodeAdapter: AgentAdapter = {
 
     const usedPct = numOf(cw.used_percentage);
     const winSize = numOf(cw.context_window_size);
-    // No context numbers yet (session just started) → not worth a badge.
     if (usedPct === undefined && winSize === undefined) return null;
 
     const bag: Record<string, string | number> = {};
@@ -218,11 +197,6 @@ export const claudeCodeAdapter: AgentAdapter = {
     const linesRemoved = numOf(cost.total_lines_removed);
     if (linesRemoved !== undefined) bag.linesRemoved = linesRemoved;
 
-    // Plan usage limits — account-wide, same across sessions. Captured
-    // GENERICALLY: every `rate_limits` child with a `used_percentage` becomes an
-    // entry, so a limit added later (e.g. a per-model Fable window) flows through
-    // on its own with no code change — the UI renders whatever keys arrive.
-    // Serialized to one bag key since the generic bag is flat string|number.
     const rateLimits = asRecord(root.rate_limits);
     const limits: Array<{ key: string; pct: number; reset: number | null }> = [];
     for (const [key, value] of Object.entries(rateLimits)) {
@@ -259,9 +233,7 @@ function readUserStatusLineCommand(cwd: string): string | null {
       if (sl.type === 'command' && typeof sl.command === 'string' && sl.command.trim()) {
         return sl.command.trim();
       }
-    } catch {
-      // missing / unreadable / malformed — try the next candidate
-    }
+    } catch {}
   }
   return null;
 }
