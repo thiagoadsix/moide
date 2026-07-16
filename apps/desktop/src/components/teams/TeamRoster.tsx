@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollText, Users } from 'lucide-react';
 import type {
   AdapterInfo,
@@ -13,30 +13,35 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { numVal } from '../../lib/usage';
 import { cn } from '../../lib/utils';
 import { UsageRing } from '../glyphs';
-import { railToneClass } from '../Sidebar';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
 import { ActivityDrawer } from './ActivityDrawer';
 import { CopyAttachButton } from './CopyAttachButton';
 import { ROLE_ICONS } from './role-icons';
+import { dotToneClass } from './status';
 
 const metaBadgeClass =
   'flex-none rounded-[4px] bg-card px-1 py-px font-mono text-[10px] text-muted-foreground';
+
+const sectionLabelClass =
+  'm-0 px-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 
 /** Roster thumbnail pull cadence — thumbnails are client-driven
  * request/reply only; the daemon never pushes previews. */
 const PREVIEW_REFRESH_MS = 3000;
 
-const rowRailClass = (running: boolean, failed: boolean, activity?: SessionInfo['activity']) =>
+/** The orchestrator's preview well is the tallest thing on screen — the lead
+ * is the member most worth watching; workers get a shorter well in the grid. */
+const previewWellClass = (variant: 'hero' | 'tile') =>
   cn(
-    "relative before:absolute before:top-2 before:bottom-2 before:left-[3px] before:w-0.5 before:rounded-full before:content-['']",
-    failed ? 'before:bg-destructive/70' : railToneClass(running, activity),
+    'pointer-events-none w-full overflow-hidden rounded-[6px] border border-border bg-background',
+    variant === 'hero' ? 'h-40' : 'h-28',
   );
 
-/** Compact age for the card meta ("12s", "3 min", "2 h", "1 d") — formatted
- * statically at render; every `session.updated` transition re-renders the
- * roster, which is fresh enough for this etapa (no polling by design). */
+/** Compact age for the panel status cluster ("12s", "3 min", "2 h", "1 d") —
+ * formatted statically at render; every `session.updated` transition
+ * re-renders the roster, which is fresh enough (no polling by design). */
 function formatCompactAge(lastOutputAt: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - lastOutputAt) / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -132,7 +137,7 @@ export function TeamRoster({
 
   /** Only running sessions that advertise `activity` (a tmux-transcript
    * capability signal, absent on pty) are polled — pty and exited member
-   * cards stay exactly as before, with no requests issued for them. */
+   * panels stay compact, with no requests issued for them. */
   const previewableKey = team.members
     .map((member) => sessions.find((s) => s.id === member.sessionId))
     .filter(
@@ -168,12 +173,13 @@ export function TeamRoster({
     };
   }, [onFetchPreview, previewableKey]);
 
-  const renderMemberRow = (member: TeamMemberInfo) => {
+  const renderPanel = (member: TeamMemberInfo, variant: 'hero' | 'tile') => {
     const session = sessions.find((s) => s.id === member.sessionId);
     const running = session?.status === 'running';
     const exitCode = session?.exitCode ?? null;
     const failed =
       member.spawnStatus === 'failed-to-start' || (exitCode !== null && exitCode !== 0);
+    const attention = running && session?.activity === 'attention';
     const RoleIcon = ROLE_ICONS[member.role];
     const usedPct =
       contextIndicator.enabled && running && session?.usage
@@ -181,111 +187,149 @@ export function TeamRoster({
         : undefined;
 
     const statusText = memberStatusText(member, session);
+    const stateWord =
+      running && session?.activity !== undefined
+        ? t(`teams.drawer.state.${session.activity}`)
+        : statusText;
+    const age =
+      session?.lastOutputAt !== undefined
+        ? formatCompactAge(session.lastOutputAt, Date.now())
+        : null;
 
     const previewSupported =
       session !== undefined && running && session.activity !== undefined;
-    const previewText = previewSupported && session ? previews[session.id] : undefined;
+    const previewText = previewSupported ? previews[session.id] : undefined;
+
+    /** In the hero it rides the header's right edge; in tiles it becomes a
+     * footer line so a long state never crushes the member name. */
+    const statusCluster = (
+      <span
+        className={cn(
+          'max-w-56 flex-none truncate pl-1 font-mono text-[10.5px]',
+          failed ? 'text-destructive' : attention ? 'text-foreground' : 'text-muted-foreground',
+        )}
+        title={
+          age !== null
+            ? `${statusText} · ${t('teams.roster.lastActivity', { time: age })}`
+            : statusText
+        }
+      >
+        {stateWord}
+        {age !== null ? ` · ${age}` : ''}
+      </span>
+    );
 
     return (
-      <li
+      <article
         key={member.id}
         className={cn(
-          'group/row flex min-w-0 flex-col gap-2 px-4 py-2.5',
-          rowRailClass(running, failed, session?.activity),
+          'group/row relative flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-3 py-2.5',
           'transition-colors duration-150 ease-out',
-          session && 'hover:bg-card',
+          failed ? 'border-destructive/30' : 'border-border',
+          session ? 'hover:border-muted-foreground/35' : 'opacity-70',
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              'size-2 flex-none rounded-full',
+              failed ? 'bg-destructive/80' : dotToneClass(running === true, session?.activity),
+            )}
+            aria-hidden
+          />
+          <RoleIcon size={12} className="flex-none text-muted-foreground" aria-hidden />
           {session ? (
             <button
               type="button"
               className="min-w-0 cursor-pointer truncate text-left text-[12.5px] font-semibold text-foreground after:absolute after:inset-0 after:content-['']"
+              title={session.title || undefined}
               onClick={() => onSelectSession(session.id)}
             >
               {member.name}
             </button>
           ) : (
-            <span className="min-w-0 truncate text-[12.5px] font-semibold text-foreground">
+            <span className="min-w-0 truncate text-[12.5px] font-semibold text-muted-foreground">
               {member.name}
             </span>
           )}
-          <span
-            className="flex flex-none items-center gap-1 font-mono text-[10px] text-muted-foreground"
-          >
-            <RoleIcon size={11} aria-hidden />
-            {t(`teams.member.role.${member.role}`)}
-          </span>
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground"
-            title={session?.title}
-          >
-            {session?.title ?? ''}
-          </span>
-          {usedPct !== undefined ? <UsageRing pct={usedPct} /> : null}
-          {session ? (
-            <span className="flex-none font-mono text-[10px] text-muted-foreground">
-              {adapters.find((a) => a.id === session.adapterId)?.label ?? session.adapterId}
-            </span>
-          ) : null}
-          {session?.attachCommand ? (
-            <CopyAttachButton
-              copied={copiedAttachMemberId === member.id}
-              command={session.attachCommand}
-              onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
-            />
-          ) : null}
-          {session !== undefined && backend === 'tmux' ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              className="relative flex-none cursor-pointer text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
-              aria-label={t('teams.roster.activity.open')}
-              title={t('teams.roster.activity.open')}
-              onClick={() => setActivityDrawer({ memberId: member.id, open: true })}
-            >
-              <ScrollText size={12} aria-hidden />
-            </Button>
-          ) : null}
-          {session?.lastOutputAt !== undefined ? (
-            <span
-              className="flex-none font-mono text-[10px] text-muted-foreground"
-              title={t('teams.roster.lastActivity.title')}
-            >
-              {t('teams.roster.lastActivity', {
-                time: formatCompactAge(session.lastOutputAt, Date.now()),
-              })}
-            </span>
-          ) : null}
-          <span
-            className={cn(
-              'w-28 flex-none truncate text-right font-mono text-[10.5px]',
-              failed ? 'text-destructive' : 'text-muted-foreground',
-            )}
-            title={statusText}
-          >
-            {statusText}
+          <span className="ml-auto flex flex-none items-center gap-1">
+            {usedPct !== undefined ? <UsageRing pct={usedPct} /> : null}
+            {session?.attachCommand ? (
+              <CopyAttachButton
+                copied={copiedAttachMemberId === member.id}
+                command={session.attachCommand}
+                onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
+              />
+            ) : null}
+            {session !== undefined && backend === 'tmux' ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="relative flex-none cursor-pointer text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                aria-label={t('teams.roster.activity.open')}
+                title={t('teams.roster.activity.open')}
+                onClick={() => setActivityDrawer({ memberId: member.id, open: true })}
+              >
+                <ScrollText size={12} aria-hidden />
+              </Button>
+            ) : null}
+            {variant === 'hero' || !session ? statusCluster : null}
           </span>
         </div>
         {previewSupported ? (
           previewText === undefined ? (
-            <Skeleton className="h-24 w-full rounded-[4px]" />
+            <Skeleton className={cn('w-full rounded-[6px]', variant === 'hero' ? 'h-40' : 'h-28')} />
           ) : previewText === '' ? null : (
-            <div
-              role="img"
-              aria-label={t('teams.roster.preview')}
-              className="pointer-events-none flex h-24 flex-col justify-end overflow-hidden rounded-[4px] border border-border bg-background px-2 py-1.5"
-            >
-              <pre className="m-0 font-mono text-[9.5px] leading-[1.5] whitespace-pre text-muted-foreground">
-                {previewText}
-              </pre>
+            <div role="img" aria-label={t('teams.roster.preview')} className={previewWellClass(variant)}>
+              <div className="flex h-full flex-col justify-end overflow-hidden px-2.5 py-2 [mask-image:linear-gradient(to_bottom,transparent,black_16px)]">
+                <pre
+                  className={cn(
+                    'm-0 font-mono leading-[1.55] whitespace-pre text-muted-foreground',
+                    variant === 'hero' ? 'text-[10.5px]' : 'text-[9.5px]',
+                  )}
+                >
+                  {previewText}
+                </pre>
+              </div>
             </div>
           )
         ) : null}
-      </li>
+        {variant === 'tile' && session ? (
+          <div className="flex min-w-0 items-center">{statusCluster}</div>
+        ) : null}
+      </article>
     );
   };
+
+  const leads = team.members.filter((m) => m.role === 'lead');
+  const workers = team.members.filter((m) => m.role === 'worker');
+  const reviewers = team.members.filter((m) => m.role === 'reviewer');
+
+  /** Header aggregate — the two-second answer before reading any panel.
+   * Buckets follow the activity vocabulary; attention is rendered brighter
+   * (grayscale emphasis, never hue) because it is the one that wants a look. */
+  const memberSessions = team.members
+    .map((m) => sessions.find((s) => s.id === m.sessionId))
+    .filter((s): s is SessionInfo => s !== undefined && s.status === 'running');
+  const attentionCount = memberSessions.filter((s) => s.activity === 'attention').length;
+  const workingCount = memberSessions.filter((s) => s.activity === 'working').length;
+  const idleCount = memberSessions.filter((s) => s.activity === 'idle').length;
+  const summaryParts: ReactNode[] = [];
+  if (attentionCount > 0)
+    summaryParts.push(
+      <span key="attention" className="text-foreground">
+        {t('teams.roster.summary.attention', { count: attentionCount })}
+      </span>,
+    );
+  if (workingCount > 0)
+    summaryParts.push(
+      <span key="working">{t('teams.roster.summary.working', { count: workingCount })}</span>,
+    );
+  if (idleCount > 0)
+    summaryParts.push(
+      <span key="idle">{t('teams.roster.summary.idle', { count: idleCount })}</span>,
+    );
 
   const drawerMember = activityDrawer
     ? team.members.find((m) => m.id === activityDrawer.memberId)
@@ -310,6 +354,16 @@ export function TeamRoster({
         >
           {ended ? t('teams.status.ended') : t('teams.roster.status.active')}
         </Badge>
+        {summaryParts.length > 0 ? (
+          <span className="flex flex-none items-center gap-1 font-mono text-[10px] text-muted-foreground">
+            {summaryParts.map((part, i) => (
+              <span key={i} className="flex items-center gap-1">
+                {i > 0 ? <span aria-hidden>·</span> : null}
+                {part}
+              </span>
+            ))}
+          </span>
+        ) : null}
         {workspace ? (
           <span
             className="ml-auto min-w-0 truncate font-mono text-[10.5px] text-muted-foreground"
@@ -338,12 +392,34 @@ export function TeamRoster({
           <p className="m-0 text-[12px] text-muted-foreground">{t('teams.roster.empty')}</p>
         </div>
       ) : (
-        <ul
-          role="list"
-          className="m-0 flex min-h-0 flex-1 list-none flex-col content-start divide-y divide-border overflow-y-auto p-0 pt-1"
-        >
-          {team.members.map((member) => renderMemberRow(member))}
-        </ul>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3">
+          {leads.length > 0 ? (
+            <section className="flex flex-none flex-col gap-1.5">
+              <h3 className={sectionLabelClass}>{t('teams.roster.section.lead')}</h3>
+              {leads.map((member) => renderPanel(member, 'hero'))}
+            </section>
+          ) : null}
+          {workers.length > 0 ? (
+            <section className="flex flex-none flex-col gap-1.5">
+              <h3 className={sectionLabelClass}>{t('teams.roster.section.workers')}</h3>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-2.5">
+                {workers.map((member) => renderPanel(member, 'tile'))}
+              </div>
+            </section>
+          ) : null}
+          {reviewers.length > 0 ? (
+            <section className="flex flex-none flex-col gap-1.5">
+              <h3 className={sectionLabelClass}>{t('teams.roster.section.reviewer')}</h3>
+              {reviewers.length > 1 ? (
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-2.5">
+                  {reviewers.map((member) => renderPanel(member, 'tile'))}
+                </div>
+              ) : (
+                reviewers.map((member) => renderPanel(member, 'tile'))
+              )}
+            </section>
+          ) : null}
+        </div>
       )}
       {drawerMember ? (
         <ActivityDrawer
@@ -352,6 +428,12 @@ export function TeamRoster({
           memberName={drawerMember.name}
           role={drawerMember.role}
           session={drawerSession}
+          adapterLabel={
+            drawerSession
+              ? (adapters.find((a) => a.id === drawerSession.adapterId)?.label ??
+                drawerSession.adapterId)
+              : null
+          }
           statusText={memberStatusText(drawerMember, drawerSession)}
           lastActivityText={
             drawerSession?.lastOutputAt !== undefined

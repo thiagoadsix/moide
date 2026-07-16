@@ -8,17 +8,7 @@ import { CopyIcon, type CopyIconHandle } from '../ui/icons/copy';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { Skeleton } from '../ui/skeleton';
 import { ROLE_ICONS } from './role-icons';
-
-/** Same lightness/motion vocabulary as the sidebar's `railToneClass` (status
- * by lightness and motion, never hue — DESIGN.md), restated for a real
- * element instead of a `before:` pseudo. */
-const dotToneClass = (running: boolean, activity?: SessionInfo['activity']) => {
-  if (!running) return 'bg-dim';
-  if (activity === 'idle') return 'bg-muted-foreground';
-  if (activity === 'attention')
-    return 'bg-foreground animate-[rail-pulse_1.2s_steps(2,end)_infinite] motion-reduce:animate-none';
-  return 'bg-foreground animate-[rail-pulse_2.4s_ease-in-out_infinite] motion-reduce:animate-none';
-};
+import { dotToneClass } from './status';
 
 interface ActivityDrawerProps {
   open: boolean;
@@ -27,6 +17,9 @@ interface ActivityDrawerProps {
   /** May belong to an exited member — tmux transcripts outlive the process,
    * so the drawer keeps working until the session record is removed. */
   session: SessionInfo | undefined;
+  /** Resolved adapter display label — demoted from the roster panels (single
+   * provider today, near-zero glance value) into this detail surface. */
+  adapterLabel: string | null;
   statusText: string;
   lastActivityText: string | null;
   onOpenChange(open: boolean): void;
@@ -38,6 +31,7 @@ export function ActivityDrawer({
   memberName,
   role,
   session,
+  adapterLabel,
   statusText,
   lastActivityText,
   onOpenChange,
@@ -114,6 +108,7 @@ export function ActivityDrawer({
             </span>
           </SheetTitle>
           <SheetDescription className="flex min-w-0 items-center gap-1.5 font-mono text-[10.5px]">
+            {adapterLabel !== null ? <span className="flex-none">{adapterLabel} ·</span> : null}
             <span className="flex-none">{stateText}</span>
             {lastActivityText !== null ? (
               <span className="min-w-0 truncate" title={t('teams.roster.lastActivity.title')}>
@@ -124,7 +119,7 @@ export function ActivityDrawer({
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-4">
           <div className="flex flex-none items-center gap-2">
-            <span className="font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
+            <span className="text-[10.5px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
               {t('teams.drawer.transcript')}
             </span>
             <Button
