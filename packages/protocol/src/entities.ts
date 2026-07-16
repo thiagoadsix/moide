@@ -173,6 +173,50 @@ export const TeamMemberInfoSchema = z.object({
 });
 export type TeamMemberInfo = z.infer<typeof TeamMemberInfoSchema>;
 
+/** The four coordination checkpoints a team passes through, in order:
+ * `plan` (lead releases workers), `build` (every non-reviewer member's front
+ * is built), `review` (reviewer(s) approve), `merge` (the branch lands on its
+ * base). Kind is stable and human-readable — it doubles as the marker-file
+ * slug on disk (`<worktree>/.moide/gates/`). */
+export const GateKindSchema = z.enum(['plan', 'build', 'review', 'merge']);
+export type GateKind = z.infer<typeof GateKindSchema>;
+
+/** One member's slot within a gate. `waiting`/`satisfied` are the normal
+ * marker-driven states; `failed` is derived on-read when the member's session
+ * exited with a non-zero code; `forced` records that a `team.gate.force`
+ * bypassed this outstanding member. */
+export const GateMemberStateSchema = z.enum(['waiting', 'satisfied', 'failed', 'forced']);
+export type GateMemberState = z.infer<typeof GateMemberStateSchema>;
+
+/**
+ * A coordination gate's live state, derived from marker files + session
+ * status and broadcast as part of `TeamInfo` (never its own message). Provider
+ * -agnostic: the substrate is marker files under `<worktree>/.moide/gates/`,
+ * not any tmux primitive.
+ */
+export const GateInfoSchema = z.object({
+  kind: GateKindSchema,
+  /** `open` while any member slot is still outstanding; `satisfied` once every
+   * relevant member is `satisfied`/`forced`. */
+  state: z.enum(['open', 'satisfied']),
+  /** Per-member slot state, keyed by `TeamMemberInfo.name` (the stable, human
+   * key that also equals the marker filename slug). */
+  members: z.record(z.string(), GateMemberStateSchema),
+  /** Set when the gate can't progress on its own (a member's session
+   * `failed`), signalling the UI to surface a force affordance. `.default(false)`
+   * keeps older `teams.json` parseable. */
+  stuck: z.boolean().default(false),
+  /** Present only after a `team.gate.force`: who forced it, when, and which
+   * members were still outstanding at that moment. */
+  forced: z
+    .object({ by: z.string(), at: z.number(), outstanding: z.array(z.string()) })
+    .optional(),
+  /** Auto-force timeout in ms; `0` (the default) disables it. `.default(0)`
+   * keeps older `teams.json` parseable. */
+  timeoutMs: z.number().default(0),
+});
+export type GateInfo = z.infer<typeof GateInfoSchema>;
+
 /**
  * A team — a daemon-level grouping of member sessions, never a tmux
  * construct. All members share ONE workspace worktree (`workspaceId` is that
@@ -191,8 +235,13 @@ export const TeamInfoSchema = z.object({
   members: z.array(TeamMemberInfoSchema),
   /** `ended` = the tmux server died (reboot/logout) or the team has zero
    * live members — the record is kept, never auto-deleted, so ended teams
-   * still list (worktree left intact: the user's code is sacred). */
-  status: z.enum(['active', 'ended']),
+   * still list (worktree left intact: the user's code is sacred). `merged` =
+   * the team's branch was landed on its base via `team.merge` (terminal). */
+  status: z.enum(['active', 'ended', 'merged']),
+  /** Live coordination-gate state (plan/build/review/merge), derived from
+   * marker files + session status. `.default([])` keeps older `teams.json`
+   * (written before gates existed) parseable. */
+  gates: z.array(GateInfoSchema).default([]),
   createdAt: z.number(),
 });
 export type TeamInfo = z.infer<typeof TeamInfoSchema>;

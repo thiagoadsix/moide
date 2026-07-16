@@ -217,6 +217,18 @@ export class SessionManager {
     return this.sessions.get(sessionId)?.nativeId;
   }
 
+  /** Resolves the internal session id for a backend session NAME. Uses the
+   * exit-surviving `backendSessionId` copy (not the live `session`, which exit
+   * nulls), so it still maps after the session ends — the team gate wiring
+   * needs this from the exit path, which fires once the session is already
+   * finalized. `undefined` when no session carries that name. */
+  sessionIdByBackendName(backendSessionName: string): string | undefined {
+    for (const [id, managed] of this.sessions) {
+      if (managed.backendSessionId === backendSessionName) return id;
+    }
+    return undefined;
+  }
+
   /** Absolute path of the session's transcript, or `undefined` when the
    * backend keeps none (`pty`). Keyed by the exit-surviving name copy, so an
    * ended session's transcript stays resolvable until `remove()` (OBS-01).

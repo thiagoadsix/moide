@@ -5,6 +5,7 @@ import { ptyDriver } from './backends/pty.js';
 import { detectTmux, tmuxDriver } from './backends/tmux.js';
 import type { SessionBackendDriver } from './backends/types.js';
 import { ensureTmuxConfig, removeDaemonInfo, writeDaemonInfo } from './lib/config.js';
+import { GateManager } from './managers/gate-manager.js';
 import { ProjectManager } from './managers/project-manager.js';
 import { startServer } from './server.js';
 import { SessionManager, type Subscriber } from './managers/session-manager.js';
@@ -95,12 +96,20 @@ async function main(): Promise<void> {
    * session operation stays behind the SessionManager. */
   const teamManager = new TeamManager(manager, workspaceManager, (msg) => broadcast(msg), driver);
 
+  /** Owns the coordination-gate state machine for every team. Provider-blind
+   * (marker files under `<worktree>/.moide/gates/`, not tmux). Wired to the
+   * team lifecycle so a gate set is built on `create` and disposed on `remove`. */
+  const gateManager = new GateManager(teamManager, manager, workspaceManager, (msg) => broadcast(msg));
+  teamManager.onTeamLifecycle = (team, event) =>
+    event === 'created' ? gateManager.registerTeam(team) : gateManager.dispose(team.id);
+
   /** Order matters: sessions reattach first, teams regroup against the
-   * reconciled session map, then workspaces reconcile against real git state —
-   * all before the server accepts connections, so the first `hello` already
-   * reflects them. */
+   * reconciled session map, then gates rebuild from disk against those teams,
+   * then workspaces reconcile against real git state — all before the server
+   * accepts connections, so the first `hello` already reflects them. */
   await manager.reconcile();
   teamManager.reconcile();
+  gateManager.reconcile();
   await workspaceManager.init();
 
   /** Bridges each session's usage status-file → the session's `usage` bag.
@@ -112,7 +121,15 @@ async function main(): Promise<void> {
    * there first, not raced by a live event. No-op disposer under pty. */
   const stopExitWatcher =
     driver.id === 'tmux'
-      ? startExitWatcher((name, code) => manager.applyBackendExit(name, code))
+      ? startExitWatcher((name, code) => {
+          manager.applyBackendExit(name, code);
+          /** A member's exit also fails its outstanding gate slots. Map the
+           * backend name → session id → owning team; a non-member exit no-ops. */
+          const sessionId = manager.sessionIdByBackendName(name);
+          if (!sessionId) return;
+          const team = teamManager.list().find((t) => t.members.some((m) => m.sessionId === sessionId));
+          if (team) gateManager.onMemberExit(team.id, sessionId, code);
+        })
       : () => {};
 
   /** Bridges transcript file growth → the activity engine (OBS-02); started
@@ -133,6 +150,7 @@ async function main(): Promise<void> {
     projectManager,
     settingsManager,
     teamManager,
+    gateManager,
   }));
   broadcast = server.broadcast;
 
@@ -167,12 +185,19 @@ async function main(): Promise<void> {
     workspaceManager.autoSyncAll().catch((err) => console.error('[agent-host] auto-sync sweep failed:', err));
   }, AUTO_SYNC_TICK_MS);
 
+  /** Periodic stuck-gate sweep — inert unless a gate carries a `timeoutMs > 0`
+   * (none do today), so it's a cheap no-op timer. `unref()` so it never keeps
+   * the daemon alive on its own. */
+  const stuckGateTimer = setInterval(() => gateManager.tickStuck(Date.now()), 5000).unref();
+
   const shutdown = (signal: string) => {
     console.log(`[agent-host] ${signal} — encerrando sessões...`);
     clearInterval(autoSyncTimer);
+    clearInterval(stuckGateTimer);
     stopUsageWatcher();
     stopExitWatcher();
     stopTranscriptWatcher();
+    gateManager.disposeAll();
     manager.disposeAll();
     server.close();
     removeDaemonInfo();

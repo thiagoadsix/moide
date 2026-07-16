@@ -13,6 +13,7 @@ import { stripTerminalSequences } from './lib/term-scan.js';
 import { ProjectError, ProjectManager } from './managers/project-manager.js';
 import { SessionError, SessionManager, type Subscriber } from './managers/session-manager.js';
 import { SettingsManager } from './managers/settings-manager.js';
+import { GateManager } from './managers/gate-manager.js';
 import { TeamError, TeamManager } from './managers/team-manager.js';
 import { suggestTeam, TeamSuggestError } from './managers/team-suggest.js';
 import { WorkspaceError, WorkspaceManager } from './managers/workspace-manager.js';
@@ -26,6 +27,7 @@ export interface ServerContext {
   projectManager: ProjectManager;
   settingsManager: SettingsManager;
   teamManager: TeamManager;
+  gateManager: GateManager;
 }
 
 interface StartedServer {
@@ -78,6 +80,7 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
         projectManager,
         settingsManager,
         teamManager,
+        gateManager,
       } = ctx();
 
       const send = (msg: ServerMessage) => {
@@ -110,6 +113,7 @@ export function startServer(token: string, ctx: () => ServerContext): Promise<St
             projectManager,
             settingsManager,
             teamManager,
+            gateManager,
             backendId,
             send,
           );
@@ -150,6 +154,7 @@ async function handle(
   projectManager: ProjectManager,
   settingsManager: SettingsManager,
   teamManager: TeamManager,
+  gateManager: GateManager,
   backendId: 'pty' | 'tmux',
   send: Subscriber,
 ): Promise<void> {
@@ -345,6 +350,24 @@ async function handle(
       send({ type: 'team.broadcast.result', requestId: msg.requestId, teamId: msg.teamId, delivered });
       break;
     }
+    /** Gates are provider-blind (marker files, not tmux) — no `teams_require_tmux`
+     * guard. An unknown team surfaces as `ok:false, reason:'team_not_found'`. */
+    case 'team.merge': {
+      const result = await gateManager.requestMerge(msg.teamId);
+      send({
+        type: 'team.merge.result',
+        requestId: msg.requestId,
+        teamId: msg.teamId,
+        ok: result.ok,
+        reason: result.ok ? undefined : result.reason,
+      });
+      break;
+    }
+    /** Human gate override — fire-and-forget (like `session.interrupt`); the new
+     * gate state broadcasts via `team.updated` from inside GateManager. */
+    case 'team.gate.force':
+      gateManager.forceOpen(msg.teamId, msg.kind, 'user');
+      break;
     case 'team.suggest': {
       const suggestion = await suggestTeam({
         repoPath: msg.repoPath,

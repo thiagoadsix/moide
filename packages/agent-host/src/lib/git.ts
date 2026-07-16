@@ -149,18 +149,21 @@ export async function worktreeAdd(
 }
 
 /** Local-only ignore (never touches the user's committed `.gitignore`) so
- * `.worktrees/` — living inside the repo's own working tree — doesn't
- * clutter `git status` in the main repo. Best-effort: a bare repo with no
- * `.git/info` directory, or any other read/write failure, shouldn't block
- * worktree creation. */
+ * app-internal dirs living inside the repo's own working tree don't clutter
+ * `git status` — `.worktrees/` in the main repo, and `.moide/` (gate markers)
+ * inside every worktree so markers never dirty the team diff. Best-effort: a
+ * bare repo with no `.git/info` directory, or any other read/write failure,
+ * shouldn't block worktree creation. Idempotent per entry. */
 export async function ensureWorktreesIgnored(repoPath: string): Promise<void> {
   try {
     const excludePath = path.join(repoPath, '.git', 'info', 'exclude');
     const current = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf8') : '';
-    if (current.split(/\r?\n/).some((line) => line.trim() === '.worktrees/')) return;
+    const lines = current.split(/\r?\n/).map((line) => line.trim());
+    const missing = ['.worktrees/', '.moide/'].filter((entry) => !lines.includes(entry));
+    if (missing.length === 0) return;
     fs.mkdirSync(path.dirname(excludePath), { recursive: true });
     const prefix = current.length > 0 && !current.endsWith('\n') ? '\n' : '';
-    fs.appendFileSync(excludePath, `${prefix}.worktrees/\n`);
+    fs.appendFileSync(excludePath, `${prefix}${missing.join('\n')}\n`);
   } catch {
     // best-effort
   }
@@ -362,4 +365,79 @@ export async function rebaseOntoBase(
   } catch {
     return { ok: false, conflicts: await conflictedFiles(bin, worktreePath) };
   }
+}
+
+export type MergeResult = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Merges `teamBranch` into `baseBranch` in the main repo with a real merge
+ * commit (`--no-ff --no-edit`) — never `--force`, never a fast-forward that
+ * would hide the team's history. Safe by construction: guards a dirty tree or
+ * an in-progress rebase up front, and on ANY conflict/error aborts the
+ * half-merge (`git merge --abort`) to restore the working tree before
+ * returning `{ ok:false, reason }`. Never throws.
+ *
+ * Runs against `repoPath` (the main repo), which must have `baseBranch`
+ * checked out — the daemon's team branches live in worktrees, so base is the
+ * root worktree's branch. Precondition assembly (e.g. "nobody working") is
+ * left to the caller; this fn only guarantees it won't corrupt the repo.
+ */
+export async function mergeTeamBranch(
+  bin: string,
+  repoPath: string,
+  teamBranch: string,
+  baseBranch: string,
+): Promise<MergeResult> {
+  try {
+    if (!(await refExists(bin, repoPath, teamBranch))) {
+      return { ok: false, reason: `team branch not found: ${teamBranch}` };
+    }
+    if (!(await refExists(bin, repoPath, baseBranch))) {
+      return { ok: false, reason: `base branch not found: ${baseBranch}` };
+    }
+    if (await isRebasing(bin, repoPath)) {
+      return { ok: false, reason: 'a rebase is already in progress in the repo' };
+    }
+    if (await isDirty(bin, repoPath)) {
+      return { ok: false, reason: 'the repo working tree has uncommitted changes' };
+    }
+
+    const current = await currentBranch(bin, repoPath);
+    if (current !== baseBranch) {
+      try {
+        await execFileP(bin, ['-C', repoPath, 'checkout', baseBranch], { timeout: 20_000 });
+      } catch (err) {
+        return { ok: false, reason: `could not checkout ${baseBranch}: ${errText(err)}` };
+      }
+    }
+
+    try {
+      await execFileP(
+        bin,
+        ['-C', repoPath, 'merge', '--no-ff', '--no-edit', teamBranch],
+        { timeout: 30_000 },
+      );
+      return { ok: true };
+    } catch (err) {
+      // Restore the tree: undo the half-merge so the repo is left clean.
+      try {
+        await execFileP(bin, ['-C', repoPath, 'merge', '--abort'], { timeout: 20_000 });
+      } catch {
+        // best-effort — if there was nothing to abort, git errors harmlessly
+      }
+      const conflicts = await conflictedFiles(bin, repoPath);
+      const detail = conflicts.length > 0 ? `conflicts: ${conflicts.join(', ')}` : errText(err);
+      return { ok: false, reason: `merge failed (${detail})` };
+    }
+  } catch (err) {
+    return { ok: false, reason: errText(err) };
+  }
+}
+
+function errText(err: unknown): string {
+  if (err && typeof err === 'object' && 'stderr' in err) {
+    const stderr = String((err as { stderr?: unknown }).stderr ?? '').trim();
+    if (stderr.length > 0) return stderr;
+  }
+  return err instanceof Error ? err.message : String(err);
 }

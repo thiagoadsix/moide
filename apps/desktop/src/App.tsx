@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdapterInfo,
   AppSettings,
+  GateKind,
   ProjectInfo,
   SessionInfo,
   SetupScript,
@@ -142,6 +143,14 @@ export interface BroadcastDelivery {
   ok: boolean;
 }
 
+/** Resolved outcome of a `team.merge` round trip — `ok` on a landed branch,
+ * else `reason` (a known `team.merge.result` code or passthrough git message)
+ * for the DoneBand to translate/surface. */
+export interface MergeResult {
+  ok: boolean;
+  reason?: string;
+}
+
 /** Replace-or-append by id. `team.updated` can legitimately arrive for a team
  * this client has never seen — on partial creation failure the daemon sends
  * NO `team.created`, only `team.updated` broadcasts as members come up plus a
@@ -189,6 +198,9 @@ export default function App() {
   /** Same pattern, for `team.broadcast` — resolved by `team.broadcast.result`
    * per-member outcomes, or `null` on disconnect / a typed error. */
   const pendingBroadcasts = useRef(new Map<string, (delivered: BroadcastDelivery[] | null) => void>());
+  /** Same pattern, for `team.merge` — resolved by `team.merge.result` with the
+   * `{ok,reason}` outcome, or `{ok:false, reason}` on disconnect / a typed error. */
+  const pendingMerges = useRef(new Map<string, (result: MergeResult) => void>());
   const { t } = useI18n();
 
   const [connState, setConnState] = useState<ConnState>('connecting');
@@ -315,6 +327,12 @@ export default function App() {
         }
         pendingBroadcasts.current.clear();
       }
+      if (state === 'disconnected' && pendingMerges.current.size > 0) {
+        for (const resolve of pendingMerges.current.values()) {
+          resolve({ ok: false, reason: 'daemon_disconnected' });
+        }
+        pendingMerges.current.clear();
+      }
     });
     const offMessage = client.onMessage((msg) => {
       switch (msg.type) {
@@ -424,6 +442,14 @@ export default function App() {
           if (resolve) {
             pendingBroadcasts.current.delete(msg.requestId);
             resolve(msg.delivered);
+          }
+          break;
+        }
+        case 'team.merge.result': {
+          const resolve = pendingMerges.current.get(msg.requestId);
+          if (resolve) {
+            pendingMerges.current.delete(msg.requestId);
+            resolve({ ok: msg.ok, reason: msg.reason });
           }
           break;
         }
@@ -580,6 +606,11 @@ export default function App() {
           if (resolveBroadcast && msg.requestId) {
             pendingBroadcasts.current.delete(msg.requestId);
             resolveBroadcast(null);
+          }
+          const resolveMerge = msg.requestId ? pendingMerges.current.get(msg.requestId) : undefined;
+          if (resolveMerge && msg.requestId) {
+            pendingMerges.current.delete(msg.requestId);
+            resolveMerge({ ok: false, reason: msg.code });
           }
           break;
         }
@@ -816,6 +847,34 @@ export default function App() {
       });
       client.send({ type: 'team.broadcast', requestId, teamId, text });
       return promise;
+    },
+    [client],
+  );
+
+  /** `team.merge` round trip — resolves the `{ok,reason}` outcome
+   * (`{ok:false, reason:'daemon_disconnected'}` when unreachable, or the typed
+   * error code on a rejected request). The DoneBand stays actionable on a
+   * blocked merge so the user can retry. */
+  const mergeTeam = useCallback(
+    (teamId: string): Promise<MergeResult> => {
+      if (client.state !== 'connected')
+        return Promise.resolve({ ok: false, reason: 'daemon_disconnected' });
+      const requestId = crypto.randomUUID();
+      const promise = new Promise<MergeResult>((resolve) => {
+        pendingMerges.current.set(requestId, resolve);
+      });
+      client.send({ type: 'team.merge', requestId, teamId });
+      return promise;
+    },
+    [client],
+  );
+
+  /** `team.gate.force` — fire-and-forget (no reply); overrides a stuck safety
+   * gate for the team. The daemon owns the resulting gate state, rebroadcast
+   * via `team.updated`. */
+  const forceOpenGate = useCallback(
+    (teamId: string, kind: GateKind): void => {
+      client.send({ type: 'team.gate.force', teamId, kind });
     },
     [client],
   );
@@ -1066,6 +1125,8 @@ export default function App() {
                 onInterrupt={interruptMember}
                 onRespawn={respawnMember}
                 onBroadcast={broadcastToTeam}
+                onMerge={() => mergeTeam(selectedTeam.id)}
+                onForceOpen={(kind) => forceOpenGate(selectedTeam.id, kind)}
               />
             ) : (
               <PaneView

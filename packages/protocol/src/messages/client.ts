@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppSettingsSchema, TeamRoleSchema } from '../entities.js';
+import { AppSettingsSchema, GateKindSchema, TeamRoleSchema } from '../entities.js';
 
 /** Client -> Daemon. */
 export const ClientMessageSchema = z.discriminatedUnion('type', [
@@ -198,6 +198,23 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     requestId: z.string(),
     teamId: z.string(),
     text: z.string(),
+  }),
+  /** Merges the team's branch into its base branch (`--no-ff`) once its gates
+   * allow it. Answered with `team.merge.result` carrying `ok` and, on failure,
+   * a `reason` (e.g. dirty worktree, merge conflict) — never throws. */
+  z.object({
+    type: z.literal('team.merge'),
+    requestId: z.string(),
+    teamId: z.string(),
+  }),
+  /** Force-satisfies a team's gate, releasing whatever it was blocking even
+   * with members still outstanding — fire-and-forget, no reply (same posture
+   * as `session.interrupt`); the resulting gate state rides the next
+   * `team.updated` broadcast. */
+  z.object({
+    type: z.literal('team.gate.force'),
+    teamId: z.string(),
+    kind: GateKindSchema,
   }),
   /** Asks the daemon to draft a team composition (workers + fronts + lead
    * briefing) from user-supplied context: repo-relative/absolute file paths

@@ -181,6 +181,16 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     lead: z.string(),
     reviewer: z.string(),
   }),
+  /** Reply to `team.merge` — `ok:false` carries a `reason` (dirty worktree,
+   * merge conflict, gates not satisfied); a successful merge also flips the
+   * team's `status` to `merged` via a `team.updated` broadcast. */
+  z.object({
+    type: z.literal('team.merge.result'),
+    requestId: z.string(),
+    teamId: z.string(),
+    ok: z.boolean(),
+    reason: z.string().optional(),
+  }),
   /** Broadcast whenever `settings.update` is processed — see its doc comment
    * on `ClientMessageSchema`. */
   z.object({ type: z.literal('settings.updated'), settings: AppSettingsSchema }),

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   slugBranch,
+  type GateInfo,
   type TeamInfo,
   type TeamMemberInfo,
   type TeamRole,
@@ -62,6 +63,15 @@ interface ManagedTeam {
  */
 export class TeamManager {
   private teams = new Map<string, ManagedTeam>();
+
+  /**
+   * Lifecycle seam for the GateManager (wired in index.ts, T11): invoked with
+   * `'created'` once a team is fully populated in `create()`, and `'removed'`
+   * in `remove()`. Kept as an optional hook so TeamManager never constructs or
+   * imports GateManager (that ownership lives in index.ts) — the gate layer is
+   * a pure add-on, absent when unset (e.g. in tests or the smoke daemon).
+   */
+  onTeamLifecycle?: (team: TeamInfo, event: 'created' | 'removed') => void;
 
   constructor(
     private sessionManager: SessionManager,
@@ -194,6 +204,7 @@ export class TeamManager {
         baseBranch: workspace.baseBranch,
         members: [],
         status: 'active',
+        gates: [],
         createdAt: Date.now(),
       },
     };
@@ -270,6 +281,11 @@ export class TeamManager {
       this.broadcastAll({ type: 'team.updated', team: managed.info });
     }
 
+    /** Gate seam: the team is now fully populated, so the initial gate set can
+     * be built from its membership. Fired even on partial failure (below) —
+     * gates track the members that DID start; a re-spawn later re-satisfies. */
+    this.onTeamLifecycle?.(managed.info, 'created');
+
     if (failed.length > 0) {
       /** ONE typed error for the whole fan-out, thrown AFTER the record is complete — the request fails loudly while the team stays listable and live members keep running. */
       throw new TeamError(
@@ -302,6 +318,35 @@ export class TeamManager {
     this.teams.delete(teamId);
     this.persist();
     this.broadcastAll({ type: 'team.removed', teamId });
+    /** Gate seam: stop the team's marker watcher + drop its gate state. */
+    this.onTeamLifecycle?.(managed.info, 'removed');
+  }
+
+  /** In-memory team record by id (undefined when unknown) — the GateManager's
+   * single-source-of-truth read for a team's current `gates`. */
+  getTeam(teamId: string): TeamInfo | undefined {
+    return this.teams.get(teamId)?.info;
+  }
+
+  /** Replaces a team's gate state, persists, and broadcasts `team.updated`
+   * (gates ride the existing team message — no dedicated gate message). No-op
+   * for an unknown team. */
+  setGates(teamId: string, gates: GateInfo[]): void {
+    const managed = this.teams.get(teamId);
+    if (!managed) return;
+    managed.info = { ...managed.info, gates };
+    this.persist();
+    this.broadcastAll({ type: 'team.updated', team: managed.info });
+  }
+
+  /** Sets a team's terminal/lifecycle status (e.g. `'merged'` after T9's merge),
+   * persists, and broadcasts `team.updated`. No-op for an unknown team. */
+  setStatus(teamId: string, status: TeamInfo['status']): void {
+    const managed = this.teams.get(teamId);
+    if (!managed) return;
+    managed.info = { ...managed.info, status };
+    this.persist();
+    this.broadcastAll({ type: 'team.updated', team: managed.info });
   }
 
   /** Fans `text` out to every RUNNING member via `SessionManager.sendText` (the
@@ -343,7 +388,7 @@ export class TeamManager {
   /** The status of the team a session belongs to, or `undefined` when it isn't a
    * team member — the respawn route uses it to keep `ended` teams terminal
    * (their members aren't respawnable). */
-  memberTeamStatus(sessionId: string): 'active' | 'ended' | undefined {
+  memberTeamStatus(sessionId: string): 'active' | 'ended' | 'merged' | undefined {
     for (const managed of this.teams.values()) {
       if (managed.info.members.some((m) => m.sessionId === sessionId)) {
         return managed.info.status;

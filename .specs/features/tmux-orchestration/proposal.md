@@ -15,7 +15,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | 1b · Adopt workspace | [`team-adopt-workspace/`](team-adopt-workspace/spec.md) | Team can run in an EXISTING workspace, not only a fresh `team/<slug>` — spec-driven: author specs in a worktree, run the team THERE (one branch, no merge phase) | 1 | ✅ Shipped 2026-07-16 ([tasks](team-adopt-workspace/tasks.md)) |
 | 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | ✅ Shipped 2026-07-16 ([tasks](02-observability/tasks.md)) |
 | 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | ✅ Shipped 2026-07-16 ([tasks](03-control/tasks.md)) |
-| 4 · Coordination | `04-coordination/` | `wait-for` gates + gate bar + reviewer flow + done band/merge step | 1, 2 | — |
+| 4 · Coordination | [`04-coordination/`](04-coordination/spec.md) ([design](04-coordination/design.md) · [tasks](04-coordination/tasks.md)) | typed lifecycle gates on a **marker-file + `fs.watch`** substrate (daemon-owned truth on `TeamInfo.gates`, broadcast via `team.updated`; `wait-for`/`-CC` unused) + gate bar + reviewer flow (cyclic reject) + gated merge step | 1, 2 | 🚧 Implemented — typecheck+unit+build+boot green; pending real-agent e2e |
 | 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
 | 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
 
@@ -119,6 +119,13 @@ Rules that make it safe:
   No per-member worktrees — an escape hatch here would reintroduce the merge phase by the back door.
 
 ## Coordination primitives (later phase)
+
+> **Etapa 4 design update:** gates are built on a **marker-file + `fs.watch`** substrate, not
+> `wait-for`. tmux `wait-for -S` is ephemeral (signal dropped if no client is waiting — tmux(1)
+> confirmed), so it can't be the source of truth; the daemon owns durable gate state and `fs.watch`
+> is already the poll-free live path. `wait-for` and control-mode `-CC` remain optional *off-host*
+> nudges only. See `04-coordination/design.md`. The bullets below are the original vision; the marker
+> substrate supersedes the `wait-for` mechanics.
 
 - `wait-for` channels for handoff barriers (planner → workers → reviewer).
 - Shared buffer / scratch file for artifacts (plus the shared worktree filesystem itself).

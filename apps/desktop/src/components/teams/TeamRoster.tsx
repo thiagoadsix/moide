@@ -3,12 +3,13 @@ import { RotateCcw, ScrollText, Square, Users } from 'lucide-react';
 import type {
   AdapterInfo,
   ContextIndicatorSettings,
+  GateKind,
   SessionInfo,
   TeamInfo,
   TeamMemberInfo,
   WorkspaceInfo,
 } from '@moide/protocol';
-import type { BroadcastDelivery, TranscriptTail } from '../../App';
+import type { BroadcastDelivery, MergeResult, TranscriptTail } from '../../App';
 import { useI18n } from '../../i18n/I18nProvider';
 import { numVal } from '../../lib/usage';
 import { cn } from '../../lib/utils';
@@ -19,6 +20,8 @@ import { Skeleton } from '../ui/skeleton';
 import { Textarea } from '../ui/textarea';
 import { ActivityDrawer } from './ActivityDrawer';
 import { CopyAttachButton } from './CopyAttachButton';
+import { DoneBand } from './DoneBand';
+import { GateBar } from './GateBar';
 import { ROLE_ICONS } from './role-icons';
 import { dotToneClass } from './status';
 
@@ -87,6 +90,12 @@ interface TeamRosterProps {
   /** `team.broadcast` round trip — resolves per-member delivery outcomes
    * (`null` on disconnect / a typed error). */
   onBroadcast(teamId: string, text: string): Promise<BroadcastDelivery[] | null>;
+  /** `team.merge` round trip for this team — resolves `{ok,reason}`; drives
+   * the DoneBand's merge action. Team-bound by App (no `teamId` arg). */
+  onMerge(): Promise<MergeResult>;
+  /** `team.gate.force` fire-and-forget for this team — overrides a stuck gate
+   * of the given kind. Team-bound by App. */
+  onForceOpen(kind: GateKind): void;
 }
 
 export function TeamRoster({
@@ -104,6 +113,8 @@ export function TeamRoster({
   onInterrupt,
   onRespawn,
   onBroadcast,
+  onMerge,
+  onForceOpen,
 }: TeamRosterProps) {
   const { t } = useI18n();
   const ended = team.status === 'ended';
@@ -508,6 +519,7 @@ export function TeamRoster({
           {broadcastSummary}
         </p>
       ) : null}
+      <GateBar gates={team.gates} members={team.members} sessions={sessions} />
       {ended ? (
         <div className="mx-4 mt-3 mb-0 flex flex-none items-center gap-3 rounded-md border border-border bg-card px-3 py-2">
           <p className="m-0 min-w-0 flex-1 text-xs leading-[1.45] text-muted-foreground">
@@ -556,6 +568,12 @@ export function TeamRoster({
           ) : null}
         </div>
       )}
+      {/* Merge / force-open action band — top-level flex-none sibling (its own
+       * `mx-4` aligns with GateBar / the broadcast bar). Self-guards to null
+       * until the review gate lands or a gate is stuck, so it stays hidden
+       * through the roster's normal lifecycle and only pins to the bottom
+       * below the reviewers once the team is landable. */}
+      <DoneBand team={team} gates={team.gates} onMerge={onMerge} onForceOpen={onForceOpen} />
       {drawerMember ? (
         <ActivityDrawer
           key={drawerMember.id}
