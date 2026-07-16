@@ -572,11 +572,20 @@ export function Sidebar(props: Props) {
   /** Red-badge condition: any active-team member whose session exited with a
    * non-zero code, or that never came up at all (`failed-to-start`). A tab
    * that hides state must surface it — see the prototype's attention badge. */
-  const teamNeedsAttention = activeTeams.some((team) =>
+  const teamHasFailure = activeTeams.some((team) =>
     team.members.some((member) => {
       if (member.spawnStatus === 'failed-to-start') return true;
       const exitCode = sessionById.get(member.sessionId)?.exitCode ?? null;
       return exitCode !== null && exitCode !== 0;
+    }),
+  );
+  /** Attention-badge condition (OBS-07/10): a running member's agent is
+   * asking for input — accent (bright) badge; the red failure state above
+   * keeps precedence. */
+  const teamAwaitsInput = activeTeams.some((team) =>
+    team.members.some((member) => {
+      const session = sessionById.get(member.sessionId);
+      return session?.status === 'running' && session.activity === 'attention';
     }),
   );
 
@@ -634,8 +643,8 @@ export function Sidebar(props: Props) {
           {/** Sessões | Times — each mode gets the sidebar's full height
            * instead of fighting for it (prototype 0-journey.html). The cost
            * of a tab is hidden state, paid back by the attention badge on
-           * the Times trigger: member count, red when any member needs a
-           * look, visible from the other tab. */}
+           * the Times trigger: member count, bright when an agent awaits
+           * input, red when one failed — visible from the other tab. */}
           <Tabs
             value={sidebarTab}
             onValueChange={(v) => setSidebarTab(v as 'sessions' | 'teams')}
@@ -650,8 +659,16 @@ export function Sidebar(props: Props) {
                   {t('sidebar.tabs.teams')}
                   {teamMemberCount > 0 ? (
                     <Badge
-                      variant={teamNeedsAttention ? 'destructive' : 'secondary'}
-                      title={teamNeedsAttention ? t('teams.badge.failed') : undefined}
+                      variant={
+                        teamHasFailure ? 'destructive' : teamAwaitsInput ? 'default' : 'secondary'
+                      }
+                      title={
+                        teamHasFailure
+                          ? t('teams.badge.failed')
+                          : teamAwaitsInput
+                            ? t('teams.badge.attention')
+                            : undefined
+                      }
                       className="h-4 min-w-4 flex-none rounded-full px-1 font-mono text-[10px] tabular-nums"
                     >
                       {teamMemberCount}

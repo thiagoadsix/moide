@@ -1,3 +1,4 @@
+import type { SessionInfo } from '@moide/protocol';
 import { cn } from '../../lib/utils';
 
 export const fieldClass = 'flex items-center gap-1.5';
@@ -38,14 +39,22 @@ export const chevronClass = (collapsed: boolean) =>
   );
 export const dialogErrorBannerClass =
   'm-0 block break-words rounded-sm border border-destructive/40 bg-destructive/10 px-[9px] py-[7px] text-xs leading-[1.45] font-medium text-destructive';
+/** Liveness tone for a session rail (OBS-07) — status by lightness and
+ * motion, never hue (DESIGN.md): working keeps the bright pulse, idle holds
+ * a static Ash step above the Soot of exited, attention blinks hard (steps).
+ * Absent `activity` (pty, or no output yet) keeps the plain running pulse. */
+export const railToneClass = (running: boolean, activity?: SessionInfo['activity']) => {
+  if (!running) return 'before:bg-dim';
+  if (activity === 'idle') return 'before:bg-muted-foreground';
+  if (activity === 'attention')
+    return 'before:bg-foreground before:animate-[rail-pulse_1.2s_steps(2,end)_infinite] before:motion-reduce:animate-none';
+  return 'before:bg-foreground before:animate-[rail-pulse_2.4s_ease-in-out_infinite] before:motion-reduce:animate-none';
+};
 /** Left-edge liveness rail shared by branch and session rows — replaces the
- * old inline `Lamp` square. Bright + slowly pulsing while running, dim when
- * exited; positioned absolutely so it never shifts the row's text column.
- * The host row must be `relative`. */
-export const railClass = (running: boolean) =>
+ * old inline `Lamp` square. Positioned absolutely so it never shifts the
+ * row's text column; the host row must be `relative`. */
+export const railClass = (running: boolean, activity?: SessionInfo['activity']) =>
   cn(
     'relative before:absolute before:left-[3px] before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:content-[\'\']',
-    running
-      ? 'before:bg-foreground before:animate-[rail-pulse_2.4s_ease-in-out_infinite] before:motion-reduce:animate-none'
-      : 'before:bg-dim',
+    railToneClass(running, activity),
   );

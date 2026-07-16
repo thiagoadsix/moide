@@ -84,7 +84,7 @@ export function SessionRow(props: SessionRowProps) {
         draggable={!isRenaming}
         className={cn(
           'group/row flex cursor-pointer items-center gap-[5px] rounded-sm border px-2 py-1 text-[12.5px]',
-          railClass(session.status === 'running'),
+          railClass(session.status === 'running', session.activity),
           sessionInSplit
             ? 'border-dashed border-dim'
             : sessionSelected

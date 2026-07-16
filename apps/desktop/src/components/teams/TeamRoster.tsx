@@ -12,6 +12,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { numVal } from '../../lib/usage';
 import { cn } from '../../lib/utils';
 import { UsageRing } from '../glyphs';
+import { railToneClass } from '../Sidebar';
 import { Badge } from '../ui/badge';
 import { CopyAttachButton } from './CopyAttachButton';
 import { ROLE_ICONS } from './role-icons';
@@ -19,15 +20,24 @@ import { ROLE_ICONS } from './role-icons';
 const metaBadgeClass =
   'flex-none rounded-[4px] bg-card px-1 py-px font-mono text-[10px] text-muted-foreground';
 
-const rowRailClass = (running: boolean, failed: boolean) =>
+const rowRailClass = (running: boolean, failed: boolean, activity?: SessionInfo['activity']) =>
   cn(
     "relative before:absolute before:top-2 before:bottom-2 before:left-[3px] before:w-0.5 before:rounded-full before:content-['']",
-    failed
-      ? 'before:bg-destructive/70'
-      : running
-        ? 'before:bg-foreground before:animate-[rail-pulse_2.4s_ease-in-out_infinite] before:motion-reduce:animate-none'
-        : 'before:bg-dim',
+    failed ? 'before:bg-destructive/70' : railToneClass(running, activity),
   );
+
+/** Compact age for the card meta ("12s", "3 min", "2 h", "1 d") — formatted
+ * statically at render; every `session.updated` transition re-renders the
+ * roster, which is fresh enough for this etapa (no polling by design). */
+function formatCompactAge(lastOutputAt: number, now: number): string {
+  const seconds = Math.max(0, Math.round((now - lastOutputAt) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  return `${Math.floor(hours / 24)} d`;
+}
 
 interface TeamRosterProps {
   team: TeamInfo;
@@ -98,7 +108,7 @@ export function TeamRoster({
         key={member.id}
         className={cn(
           'group/row flex min-w-0 items-center gap-2.5 px-4 py-2.5',
-          rowRailClass(running, failed),
+          rowRailClass(running, failed, session?.activity),
           'transition-colors duration-150 ease-out',
           session && 'hover:bg-card',
         )}
@@ -140,6 +150,16 @@ export function TeamRoster({
             command={session.attachCommand}
             onCopy={() => copyAttachCommand(member.id, session.attachCommand!)}
           />
+        ) : null}
+        {session?.lastOutputAt !== undefined ? (
+          <span
+            className="flex-none font-mono text-[10px] text-muted-foreground"
+            title={t('teams.roster.lastActivity.title')}
+          >
+            {t('teams.roster.lastActivity', {
+              time: formatCompactAge(session.lastOutputAt, Date.now()),
+            })}
+          </span>
         ) : null}
         <span
           className={cn(

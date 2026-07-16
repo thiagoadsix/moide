@@ -75,7 +75,7 @@ export function TeamsPanel(props: TeamsPanelProps) {
           tabIndex={0}
           className={cn(
             'group/row flex items-center gap-[5px] rounded-sm border px-2 py-1 text-[12.5px]',
-            railClass(running),
+            railClass(running, session?.activity),
             memberSelected ? 'border-border bg-sidebar-accent' : 'border-transparent hover:bg-sidebar-accent',
             session ? 'cursor-pointer' : 'cursor-default opacity-60',
           )}
