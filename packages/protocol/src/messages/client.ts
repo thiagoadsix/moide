@@ -157,6 +157,12 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     ),
   }),
   z.object({ type: z.literal('team.list'), requestId: z.string() }),
+  /** Removes an ENDED team's record (typed error `team_active` otherwise) and
+   * best-effort removes its exited member sessions. The worktree/branch are
+   * never touched — once no team owns the workspace it reappears in the
+   * Sessions tab, where `workspace.remove` already handles it. Broadcasts
+   * `team.removed`. */
+  z.object({ type: z.literal('team.remove'), teamId: z.string() }),
   /** Asks the daemon to draft a team composition (workers + fronts + lead
    * briefing) from user-supplied context: repo-relative/absolute file paths
    * and/or http(s) links. Answered with `team.suggestion` or a typed `error`

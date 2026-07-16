@@ -298,6 +298,16 @@ export const ContextIndicatorSettingsSchema = z.object({
 });
 export type ContextIndicatorSettings = z.infer<typeof ContextIndicatorSettingsSchema>;
 
+export const SessionHistorySettingsSchema = z.object({
+  /** Master switch — default off, the user opts in. When on, session
+   * transcripts are kept on disk after the session is removed (and across
+   * boot sweeps), and `pty` sessions get a daemon-side transcript too. When
+   * off, transcripts are observability-only: they live and die with the
+   * session (and `pty` sessions write none). */
+  enabled: z.boolean(),
+});
+export type SessionHistorySettings = z.infer<typeof SessionHistorySettingsSchema>;
+
 /** User-configurable app settings, persisted daemon-side in `settings.json`
  * (see `agent-host/src/managers/settings-manager.ts`) — shared across every window,
  * unlike UI-only preferences (theme, locale) which live in each window's own
@@ -339,6 +349,11 @@ export const AppSettingsSchema = z.object({
    * never migrates existing sessions (Settings shows a "restart required"
    * hint). `.default('auto')` keeps older `settings.json` parseable. */
   backendPreference: z.enum(['auto', 'pty']).default('auto'),
+  /** Durable local session history (see `SessionHistorySettingsSchema`).
+   * Backend-generic: tmux transcripts come from `pipe-pane`, pty ones from a
+   * daemon-side tee — the UI never needs to know which. `.default(...)` keeps
+   * older `settings.json` parseable. */
+  sessionHistory: SessionHistorySettingsSchema.default({ enabled: false }),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 

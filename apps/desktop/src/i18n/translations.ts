@@ -46,6 +46,9 @@ const en: Dict = {
     'Auto uses tmux when available (sessions survive daemon crashes); PTY forces the portable backend. Requires a daemon restart — existing sessions keep their current backend.',
   'settings.backend.option.auto': 'Auto',
   'settings.backend.option.pty': 'PTY',
+  'settings.sessionHistory.label': 'Save session history',
+  'settings.sessionHistory.hint':
+    "Keeps each session's full terminal output in a local transcript file, preserved after the session is removed. Applies to sessions started from now on.",
   'settings.git.defaultBaseBranch.label': 'Default base branch',
   'settings.git.defaultBaseBranch.hint': 'Used when creating a workspace without picking one.',
   'settings.git.defaultBaseBranch.placeholder': 'current branch',
@@ -245,6 +248,14 @@ const en: Dict = {
   'teams.wizard.context.suggest': 'Suggest agents',
   'teams.wizard.context.suggesting': 'Analyzing context…',
   'teams.wizard.context.applied': 'Suggestion applied — review the agents below.',
+  'teams.wizard.context.progress.context': 'attaching {{detail}}',
+  'teams.wizard.context.progress.started': 'agent started — reading the context',
+  'teams.wizard.context.progress.reading': 'reading {{detail}}',
+  'teams.wizard.context.progress.searching': 'searching {{detail}}',
+  'teams.wizard.context.progress.running': 'running a command',
+  'teams.wizard.context.progress.browsing': 'fetching {{detail}}',
+  'teams.wizard.context.progress.tool': 'using {{detail}}',
+  'teams.wizard.context.progress.writing': 'drafting the composition…',
   'teams.wizard.context.deliveredHeader': 'Reference context:',
   'teams.wizard.context.attach': 'Attach files',
   'teams.wizard.member.instruction.label': 'Role instruction (system prompt)',
@@ -253,6 +264,8 @@ const en: Dict = {
     "Launches as this agent's system prompt — leave as-is (or clear) to use the default.",
   'teams.error.suggestUnavailable':
     'No agent CLI available to draft a suggestion — is Claude Code installed?',
+  'teams.error.suggestFailed':
+    'The suggestion came back in an unexpected format. Try again — the next draft usually parses.',
   'teams.wizard.member.front.toggle': 'First task (optional)',
   'teams.wizard.member.front.placeholder':
     'e.g. implement the tmux driver — owns packages/agent-host/**',
@@ -294,6 +307,7 @@ const en: Dict = {
   'teams.roster.exitedWithCode': 'exited · code {{code}}',
   'teams.roster.sessionRemoved': 'session removed',
   'teams.roster.empty': 'No agents in this team.',
+  'teams.roster.remove': 'Remove team',
   'panel.empty.title': 'No session selected',
   'panel.empty.hint': 'Create a workspace to start a terminal session.',
   'panel.terminal.ended': 'session ended',
@@ -420,6 +434,9 @@ const ptBR: Dict = {
     'Auto usa tmux quando disponível (sessões sobrevivem a quedas do daemon); PTY força o backend portátil. Requer reiniciar o daemon — sessões existentes mantêm o backend atual.',
   'settings.backend.option.auto': 'Auto',
   'settings.backend.option.pty': 'PTY',
+  'settings.sessionHistory.label': 'Salvar histórico de sessões',
+  'settings.sessionHistory.hint':
+    'Mantém a saída completa do terminal de cada sessão em um arquivo local, preservado após a remoção da sessão. Vale para sessões iniciadas a partir de agora.',
   'settings.git.defaultBaseBranch.label': 'Branch base padrão',
   'settings.git.defaultBaseBranch.hint': 'Usada ao criar um workspace sem escolher uma.',
   'settings.git.defaultBaseBranch.placeholder': 'branch atual',
@@ -615,6 +632,14 @@ const ptBR: Dict = {
   'teams.wizard.context.suggest': 'Sugerir agentes',
   'teams.wizard.context.suggesting': 'Analisando contexto…',
   'teams.wizard.context.applied': 'Sugestão aplicada — revise os agentes abaixo.',
+  'teams.wizard.context.progress.context': 'anexando {{detail}}',
+  'teams.wizard.context.progress.started': 'agente iniciado — lendo o contexto',
+  'teams.wizard.context.progress.reading': 'lendo {{detail}}',
+  'teams.wizard.context.progress.searching': 'buscando {{detail}}',
+  'teams.wizard.context.progress.running': 'executando um comando',
+  'teams.wizard.context.progress.browsing': 'consultando {{detail}}',
+  'teams.wizard.context.progress.tool': 'usando {{detail}}',
+  'teams.wizard.context.progress.writing': 'redigindo a composição…',
   'teams.wizard.context.deliveredHeader': 'Contexto de referência:',
   'teams.wizard.context.attach': 'Anexar arquivos',
   'teams.wizard.member.instruction.label': 'Instrução do papel (system prompt)',
@@ -623,6 +648,8 @@ const ptBR: Dict = {
     'Vira o system prompt deste agente — deixe como está (ou limpe) para usar o padrão.',
   'teams.error.suggestUnavailable':
     'Nenhum CLI de agente disponível para sugerir — o Claude Code está instalado?',
+  'teams.error.suggestFailed':
+    'A sugestão veio num formato inesperado. Tente de novo — a próxima geralmente funciona.',
   'teams.wizard.member.front.toggle': 'Primeira tarefa (opcional)',
   'teams.wizard.member.front.placeholder':
     'ex.: implementar o driver tmux — posse: packages/agent-host/**',
@@ -661,6 +688,7 @@ const ptBR: Dict = {
   'teams.roster.exitedWithCode': 'encerrada · código {{code}}',
   'teams.roster.sessionRemoved': 'sessão removida',
   'teams.roster.empty': 'Nenhum agente neste time.',
+  'teams.roster.remove': 'Remover time',
   'panel.empty.title': 'Nenhuma sessão selecionada',
   'panel.empty.hint': 'Crie um workspace para iniciar uma sessão de terminal.',
   'panel.terminal.ended': 'sessão encerrada',

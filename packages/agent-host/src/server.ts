@@ -282,17 +282,23 @@ async function handle(
     case 'team.list':
       send({ type: 'team.list.result', requestId: msg.requestId, teams: teamManager.list() });
       break;
+    case 'team.remove':
+      teamManager.remove(msg.teamId);
+      break;
     case 'team.suggest': {
       const suggestion = await suggestTeam({
         repoPath: msg.repoPath,
         context: msg.context,
         locale: msg.locale,
+        onProgress: (kind, detail) =>
+          send({ type: 'team.suggest.progress', requestId: msg.requestId, kind, detail }),
       });
       send({
         type: 'team.suggestion',
         requestId: msg.requestId,
         workers: suggestion.workers,
         lead: suggestion.lead,
+        reviewer: suggestion.reviewer,
       });
       break;
     }

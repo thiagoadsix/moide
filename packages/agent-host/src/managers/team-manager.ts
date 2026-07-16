@@ -238,6 +238,29 @@ export class TeamManager {
     return managed.info;
   }
 
+  /** Removes an ENDED team's record — the worktree/branch are never touched
+   * (once no team owns the workspace, the Sessions tab lists it again and
+   * `workspace.remove` handles the rest). Exited member sessions still
+   * listed are removed best-effort so nothing orphan lingers in the UI. */
+  remove(teamId: string): void {
+    const managed = this.teams.get(teamId);
+    if (!managed) return;
+    if (managed.info.status !== 'ended') {
+      throw new TeamError('team_active', 'Only ended teams can be removed.');
+    }
+    for (const member of managed.info.members) {
+      if (!member.sessionId) continue;
+      try {
+        this.sessionManager.remove(member.sessionId);
+      } catch {
+        /* still running or already gone — leave it alone */
+      }
+    }
+    this.teams.delete(teamId);
+    this.persist();
+    this.broadcastAll({ type: 'team.removed', teamId });
+  }
+
   /** Best-effort delivery of a member's front text as its FIRST message
    * (spec TEAM-04): straight after spawn via the driver's detached
    * `sendKeys`, targeted by the immutable tmux `#{session_id}`. Silently

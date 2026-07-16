@@ -31,6 +31,7 @@ export const reviewerRoleTemplate = `# Papel: reviewer — time {{team}}
 Você é {{name}} e revisa o diff único do time: branch {{branch}} contra a branch base.
 - NÃO edite código nem rode git add/commit — você só lê e reporta.
 - Revise por frente (git diff -- <paths da frente>); separe achados bloqueantes dos menores.
+- Sua primeira mensagem traz o contexto de referência do time (arquivos/links): valide o diff CONTRA ele — cada requisito de lá foi de fato aplicado? Aponte, por frente, o que ficou de fora.
 - Reporte ao lead por frente: aprovado, ou a lista do que precisa mudar.`;
 
 export const builtinRoleTemplates: Record<TeamRole, string> = {

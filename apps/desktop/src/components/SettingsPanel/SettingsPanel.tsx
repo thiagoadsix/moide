@@ -208,6 +208,19 @@ export function SettingsPanel({
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="min-w-0">
+                      <span className={rowLabelClass}>{t('settings.sessionHistory.label')}</span>
+                      <span className={rowHintClass}>{t('settings.sessionHistory.hint')}</span>
+                    </div>
+                    <Checkbox
+                      checked={settings.sessionHistory.enabled}
+                      onCheckedChange={(checked) =>
+                        onUpdateSettings({ sessionHistory: { enabled: checked === true } })
+                      }
+                    />
+                  </div>
+
                   <WorktreeSetupSection
                     worktreeSetup={settings.worktreeSetup}
                     onChange={(worktreeSetup) => onUpdateSettings({ worktreeSetup })}

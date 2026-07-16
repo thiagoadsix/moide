@@ -19,7 +19,6 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupLabel,
-  SidebarRail,
   SidebarSeparator,
 } from '../ui/sidebar';
 import { FolderIcon } from '../ui/icons/folder';
@@ -623,10 +622,13 @@ export function Sidebar(props: Props) {
        * (see the `will-change-transform` comment in App.tsx) — `svh` is a
        * viewport unit, unaffected by containing-block changes. `h-full`
        * makes it 100% of that now-correct container instead. */}
+      {/** `p-2.5` overrides the floating variant's built-in `p-2` so the
+       * card's gutters match the shell's 10px rhythm on every side (the
+       * wrapper deliberately has no `pl` — see App.tsx). */}
       <SidebarRoot
         variant="floating"
         collapsible="offcanvas"
-        className="h-full text-sidebar-foreground"
+        className="h-full p-2.5 text-sidebar-foreground"
       >
         <SidebarContent>
           {/** Sessões | Times — each mode gets the sidebar's full height
@@ -717,7 +719,6 @@ export function Sidebar(props: Props) {
           setSettingsOpen={setSettingsOpen}
           onSelect={props.onSelect}
         />
-        <SidebarRail />
       </SidebarRoot>
 
       <SettingsPanel

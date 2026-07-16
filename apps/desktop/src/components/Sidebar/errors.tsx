@@ -23,6 +23,7 @@ export const ERROR_TRANSLATION_KEYS: Record<string, string> = {
   team_setup_failed: 'teams.error.setupFailed',
   member_spawn_failed: 'teams.error.memberSpawnFailed',
   suggest_unavailable: 'teams.error.suggestUnavailable',
+  suggest_failed: 'teams.error.suggestFailed',
   daemon_disconnected: 'teams.error.daemonDisconnected',
 };
 

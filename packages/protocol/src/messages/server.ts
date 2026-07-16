@@ -135,6 +135,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   /** Broadcast whenever a team's stored data changes (e.g. a member's
    * `spawnStatus`, or `status` flipping to `ended`). */
   z.object({ type: z.literal('team.updated'), team: TeamInfoSchema }),
+  z.object({ type: z.literal('team.removed'), teamId: z.string() }),
   /** Live progress while a `team.suggest` drafts — one summarized step of
    * what the drafting agent is doing right now. `kind` is a stable slug the
    * UI translates (`context`, `started`, `reading`, `searching`, `running`,
@@ -146,12 +147,15 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     detail: z.string().optional(),
   }),
   /** Reply to `team.suggest` — a draft composition the wizard applies to its
-   * form for the user to review; the daemon creates nothing here. */
+   * form for the user to review; the daemon creates nothing here. `reviewer`
+   * is the validation brief: the concrete checks against the supplied
+   * context that must hold for the work to count as applied. */
   z.object({
     type: z.literal('team.suggestion'),
     requestId: z.string(),
     workers: z.array(z.object({ name: z.string(), front: z.string() })),
     lead: z.string(),
+    reviewer: z.string(),
   }),
   /** Broadcast whenever `settings.update` is processed — see its doc comment
    * on `ClientMessageSchema`. */

@@ -36,6 +36,9 @@ interface TeamRosterProps {
   adapters: AdapterInfo[];
   contextIndicator: ContextIndicatorSettings;
   onSelectSession(sessionId: string): void;
+  /** Removes this (ended) team's record and its exited member sessions — the
+   * worktree is untouched and goes back to the Sessions tab. */
+  onRemoveTeam(teamId: string): void;
 }
 
 export function TeamRoster({
@@ -45,6 +48,7 @@ export function TeamRoster({
   adapters,
   contextIndicator,
   onSelectSession,
+  onRemoveTeam,
 }: TeamRosterProps) {
   const { t } = useI18n();
   const ended = team.status === 'ended';
@@ -176,9 +180,18 @@ export function TeamRoster({
         ) : null}
       </header>
       {ended ? (
-        <p className="mx-4 mt-3 mb-0 flex-none rounded-md border border-border bg-card px-3 py-2 text-xs leading-[1.45] text-muted-foreground">
-          {t('teams.roster.endedBanner')}
-        </p>
+        <div className="mx-4 mt-3 mb-0 flex flex-none items-center gap-3 rounded-md border border-border bg-card px-3 py-2">
+          <p className="m-0 min-w-0 flex-1 text-xs leading-[1.45] text-muted-foreground">
+            {t('teams.roster.endedBanner')}
+          </p>
+          <button
+            type="button"
+            className="flex-none cursor-pointer rounded-md bg-destructive/10 px-2.5 py-1 text-[11px] font-medium text-destructive transition-colors duration-150 hover:bg-destructive/20"
+            onClick={() => onRemoveTeam(team.id)}
+          >
+            {t('teams.roster.remove')}
+          </button>
+        </div>
       ) : null}
       {team.members.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6 text-center">

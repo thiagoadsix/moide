@@ -1,16 +1,14 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
+import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { builtinAdapters } from '@moide/adapters';
-
-const execFileP = promisify(execFile);
 
 /** Per-file inline cap + total prompt cap — the prompt travels as one argv
  * entry, and macOS caps a single argument around 256KB. */
 const MAX_FILE_BYTES = 48_000;
 const MAX_CONTEXT_BYTES = 120_000;
+const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const SUGGEST_TIMEOUT_MS = 120_000;
 
 export class TeamSuggestError extends Error {
@@ -23,37 +21,54 @@ export class TeamSuggestError extends Error {
   }
 }
 
-const SuggestionSchema = z.object({
-  workers: z
-    .array(z.object({ name: z.string().min(1), front: z.string() }))
-    .min(1)
-    .max(6),
-  lead: z.string(),
+const WorkerSchema = z.object({ name: z.string().min(1), front: z.string().min(1) });
+
+/** `.catch()` everywhere: LLM output — a wrong-typed or missing field must
+ * degrade to "that piece is absent", never reject the whole suggestion. */
+const SuggestionShapeSchema = z.object({
+  workers: z.array(z.unknown()).catch([]),
+  lead: z.string().catch(''),
+  reviewer: z.string().catch(''),
 });
 
-export type TeamSuggestion = z.infer<typeof SuggestionSchema>;
+export interface TeamSuggestion {
+  workers: z.infer<typeof WorkerSchema>[];
+  lead: string;
+  reviewer: string;
+}
+
+/** Summarized live step, forwarded to the client as `team.suggest.progress` —
+ * `kind` is a stable slug the UI translates, `detail` interpolates into it. */
+export type SuggestProgress = (kind: string, detail?: string) => void;
 
 export interface SuggestTeamOpts {
   repoPath: string;
   context: string[];
   locale?: string;
+  onProgress?: SuggestProgress;
 }
 
 function isLink(item: string): boolean {
   return /^https?:\/\//i.test(item);
 }
 
-async function renderContext(repoPath: string, items: string[]): Promise<string> {
+async function renderContext(
+  repoPath: string,
+  items: string[],
+  onProgress?: SuggestProgress,
+): Promise<string> {
   const parts: string[] = [];
   let budget = MAX_CONTEXT_BYTES;
   for (const item of items) {
     if (isLink(item)) {
+      onProgress?.('context', item.replace(/^https?:\/\//i, ''));
       parts.push(`<link>${item}</link>`);
       continue;
     }
     const path = isAbsolute(item) ? item : join(repoPath, item);
     try {
       const raw = await readFile(path);
+      onProgress?.('context', `${item} (${Math.max(1, Math.round(raw.byteLength / 1024))} KB)`);
       const cap = Math.min(MAX_FILE_BYTES, Math.max(0, budget));
       const clipped = raw.subarray(0, cap).toString('utf8');
       budget -= clipped.length;
@@ -73,9 +88,11 @@ function buildPrompt(contextBlock: string, locale?: string): string {
     'Topology is fixed fan-out: one lead (orchestrator) coordinates and is the only committer, N workers execute in parallel and never commit, one reviewer reviews the diff.',
     'From the context below, decide how many workers this job needs (1-6) and what each one should own.',
     'Respond with ONLY a JSON object, no prose, no code fences:',
-    '{"workers":[{"name":"<kebab-case-task-slug>","front":"<that worker\'s first task, one concrete paragraph naming the files/areas it owns>"}],"lead":"<the lead\'s opening briefing: the goal, how to split and coordinate the work, and any links to pass along>"}',
+    '{"workers":[{"name":"<kebab-case-task-slug>","front":"<that worker\'s first task, one concrete paragraph naming the files/areas it owns>"}],"lead":"<the lead\'s opening briefing: the goal, how to split and coordinate the work, and any links to pass along>","reviewer":"<the reviewer\'s validation brief: a concrete checklist derived from the context — for each requirement/reference, what must be observable in the team\'s diff for it to count as actually applied>"}',
     'Rules: worker fronts must not overlap; fewer well-scoped workers beat many vague ones; links in the context cannot be opened here — mention them in the lead briefing for the team to consult.',
-    `Write "front" and "lead" values in ${language}.`,
+    'Every "workers" item must carry BOTH "name" and "front" as non-empty strings — no other keys, no placeholder entries. Output strictly valid JSON (double quotes, no trailing commas, no comments).',
+    'The reviewer never edits code — its brief must name the context items (files, links, requirements) and the observable evidence to check for each.',
+    `Write "front", "lead" and "reviewer" values in ${language}.`,
     'Do not browse or edit anything; answer from the context below.',
     '',
     '<context>',
@@ -84,14 +101,87 @@ function buildPrompt(contextBlock: string, locale?: string): string {
   ].join('\n');
 }
 
-function parseSuggestion(stdout: string): TeamSuggestion {
+/** One summarized progress step per tool the drafting agent uses — path/query
+ * details are shortened so the UI line stays a glanceable log entry. */
+function reportToolUse(name: string, input: unknown, onProgress?: SuggestProgress): void {
+  const arg = (key: string): string | undefined => {
+    const value = (input as Record<string, unknown> | null)?.[key];
+    return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+  };
+  switch (name) {
+    case 'Read':
+      onProgress?.('reading', arg('file_path') ? basename(arg('file_path')!) : undefined);
+      break;
+    case 'LS':
+      onProgress?.('reading', arg('path') ? basename(arg('path')!) : undefined);
+      break;
+    case 'Grep':
+    case 'Glob':
+      onProgress?.('searching', arg('pattern'));
+      break;
+    case 'Bash':
+      onProgress?.('running');
+      break;
+    case 'WebFetch':
+    case 'WebSearch':
+      onProgress?.('browsing', arg('url') ?? arg('query'));
+      break;
+    default:
+      onProgress?.('tool', name);
+  }
+}
+
+/** Extracts the first balanced top-level JSON object, string-aware (braces
+ * inside string values don't count), trying fenced ```json blocks first —
+ * the model sometimes wraps the object in prose or fences despite the
+ * prompt, and a naive first-`{`-to-last-`}` slice then captures garbage. */
+function extractJsonObject(text: string): string | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidates = fenced ? [fenced[1], text] : [text];
+  for (const candidate of candidates) {
+    const start = candidate.indexOf('{');
+    if (start === -1) continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (inString) {
+        if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return candidate.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+/** Tolerant parse of the drafting agent's reply: a malformed worker entry is
+ * dropped (never fails the whole suggestion), missing lead/reviewer degrade
+ * to empty strings; fails only when no valid worker survives or no JSON
+ * object can be extracted at all. Exported for tests. */
+export function parseSuggestion(resultText: string): TeamSuggestion {
   try {
-    const envelope = JSON.parse(stdout) as { result?: unknown };
-    const text = typeof envelope.result === 'string' ? envelope.result : stdout;
-    const start = text.indexOf('{');
-    const end = text.lastIndexOf('}');
-    if (start === -1 || end <= start) throw new Error('reply carried no JSON object');
-    return SuggestionSchema.parse(JSON.parse(text.slice(start, end + 1)));
+    const json = extractJsonObject(resultText);
+    if (!json) throw new Error('reply carried no JSON object');
+    const shape = SuggestionShapeSchema.parse(JSON.parse(json));
+    const workers = shape.workers
+      .map((w) => WorkerSchema.safeParse(w))
+      .filter((r) => r.success)
+      .map((r) => r.data)
+      .slice(0, 6);
+    if (workers.length === 0) throw new Error('no valid worker entries');
+    return { workers, lead: shape.lead, reviewer: shape.reviewer };
   } catch (err) {
     throw new TeamSuggestError(
       'suggest_failed',
@@ -100,10 +190,109 @@ function parseSuggestion(stdout: string): TeamSuggestion {
   }
 }
 
+/** Runs the agent CLI in streaming mode (`--output-format stream-json`) and
+ * summarizes each event into `onProgress` so the wizard can show a live log
+ * while the draft is being written. Resolves with the final result text. */
+function runStreaming(
+  binaryPath: string,
+  prompt: string,
+  repoPath: string,
+  onProgress?: SuggestProgress,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      binaryPath,
+      ['-p', prompt, '--output-format', 'stream-json', '--verbose'],
+      { cwd: repoPath, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+
+    let settled = false;
+    let resultText: string | null = null;
+    let stderrTail = '';
+    let stdoutBytes = 0;
+    let buffer = '';
+    let announcedWriting = false;
+
+    const finish = (err?: TeamSuggestError) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else if (resultText !== null) resolve(resultText);
+      else
+        reject(
+          new TeamSuggestError(
+            'suggest_failed',
+            `The drafting agent exited without a result.${stderrTail ? ` (${stderrTail.slice(-300)})` : ''}`,
+          ),
+        );
+    };
+
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(new TeamSuggestError('suggest_failed', 'Suggestion timed out after 120s.'));
+    }, SUGGEST_TIMEOUT_MS);
+
+    const handleEvent = (line: string) => {
+      let event: Record<string, unknown>;
+      try {
+        event = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (event.type === 'system' && event.subtype === 'init') {
+        onProgress?.('started');
+        return;
+      }
+      if (event.type === 'assistant') {
+        const content = (event.message as { content?: unknown } | undefined)?.content;
+        if (!Array.isArray(content)) return;
+        for (const block of content) {
+          if (block?.type === 'tool_use') {
+            reportToolUse(String(block.name ?? ''), block.input, onProgress);
+          } else if (block?.type === 'text' && !announcedWriting && String(block.text ?? '').trim()) {
+            announcedWriting = true;
+            onProgress?.('writing');
+          }
+        }
+        return;
+      }
+      if (event.type === 'result' && typeof event.result === 'string') {
+        resultText = event.result;
+      }
+    };
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.byteLength;
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
+        child.kill('SIGKILL');
+        finish(new TeamSuggestError('suggest_failed', 'Suggestion output exceeded 8MB.'));
+        return;
+      }
+      buffer += chunk.toString('utf8');
+      let newline = buffer.indexOf('\n');
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) handleEvent(line);
+        newline = buffer.indexOf('\n');
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+    });
+    child.on('error', (err) => finish(new TeamSuggestError('suggest_failed', err.message)));
+    child.on('close', () => {
+      if (buffer.trim()) handleEvent(buffer.trim());
+      finish();
+    });
+  });
+}
+
 /** Drafts a team composition from user-supplied context by running the first
- * available agent CLI headless (today: `claude -p --output-format json`,
- * resolved through the adapter registry so this stays off any hardcoded
- * binary path). Pure draft — nothing is created here. */
+ * available agent CLI headless (today: `claude -p --output-format
+ * stream-json`, resolved through the adapter registry so this stays off any
+ * hardcoded binary path). Pure draft — nothing is created here. */
 export async function suggestTeam(opts: SuggestTeamOpts): Promise<TeamSuggestion> {
   let binaryPath: string | null = null;
   for (const adapter of builtinAdapters) {
@@ -121,20 +310,8 @@ export async function suggestTeam(opts: SuggestTeamOpts): Promise<TeamSuggestion
     );
   }
 
-  const contextBlock = await renderContext(opts.repoPath, opts.context);
+  const contextBlock = await renderContext(opts.repoPath, opts.context, opts.onProgress);
   const prompt = buildPrompt(contextBlock, opts.locale);
-  let stdout: string;
-  try {
-    ({ stdout } = await execFileP(binaryPath, ['-p', prompt, '--output-format', 'json'], {
-      cwd: opts.repoPath,
-      timeout: SUGGEST_TIMEOUT_MS,
-      maxBuffer: 8 * 1024 * 1024,
-    }));
-  } catch (err) {
-    throw new TeamSuggestError(
-      'suggest_failed',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-  return parseSuggestion(stdout);
+  const resultText = await runStreaming(binaryPath, prompt, opts.repoPath, opts.onProgress);
+  return parseSuggestion(resultText);
 }

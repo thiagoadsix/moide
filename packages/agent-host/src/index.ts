@@ -42,27 +42,23 @@ async function main(): Promise<void> {
   const adapterMap = new Map(builtinAdapters.map((a) => [a.id, a]));
   const adapterInfos = await detectAdapters(builtinAdapters);
 
-  // broadcast é preenchido depois que o servidor sobe (referência mutável).
+  /** Filled after the server starts (mutable reference). */
   let broadcast: Subscriber = () => {};
-  // SettingsManager is built *before* driver selection: `backendPreference`
-  // decides whether tmux is even probed (below), so it has to exist first.
-  // Its `broadcast` closure still resolves lazily to the real function set
-  // after the server starts — the mutable-reference pattern is unchanged.
+  /** Built *before* driver selection: `backendPreference` decides whether tmux
+   * is even probed below. Its `broadcast` closure resolves lazily to the real
+   * function set after the server starts. */
   const settingsManager = new SettingsManager((msg) => broadcast(msg));
 
-  // tmux, when available (macOS/Linux/WSL — never Windows, see `detectTmux`),
-  // makes sessions survive a daemon crash/restart, at the cost of shelling out
-  // to a real `tmux` binary for every session lifecycle op instead of talking
-  // to node-pty directly. `pty` remains the universal fallback (and the only
-  // option on Windows). `backendPreference:'pty'` lets a tmux user opt out —
-  // then the detect probe is skipped entirely and the choice never changes
-  // mid-run (it only takes effect on the next daemon start).
+  /** tmux, when available (macOS/Linux/WSL — never Windows, see `detectTmux`),
+   * makes sessions survive a daemon crash/restart; `pty` is the universal
+   * fallback. `backendPreference:'pty'` skips the probe entirely and only takes
+   * effect on the next daemon start. The daemon-owned tmux config is written
+   * before probing — the probe (and every later call) passes `-f <conf>`, and
+   * tmux errors on a missing config file. */
   let driver: SessionBackendDriver;
   if (settingsManager.get().backendPreference === 'pty') {
     driver = ptyDriver;
   } else {
-    // Write the daemon-owned tmux config before probing: the probe (and every
-    // later call) passes `-f <conf>`, and tmux errors on a missing config file.
     ensureTmuxConfig();
     driver = (await detectTmux()) ? tmuxDriver : ptyDriver;
   }
@@ -74,11 +70,11 @@ async function main(): Promise<void> {
     (msg) => broadcast(msg),
     getAdapterLaunchOptions,
     () => settingsManager.get().contextIndicator.enabled,
+    () => settingsManager.get().sessionHistory.enabled,
   );
-  // `projectManager` is referenced by two of `workspaceManager`'s callbacks
-  // below but constructed after it — the callbacks only run at request time
-  // (workspace create/resolve), long after both exist, so the forward
-  // reference is safe (declared with `let` + assigned just below).
+  /** Referenced by two of `workspaceManager`'s callbacks below but constructed
+   * after it — the callbacks only run at request time, long after both exist,
+   * so the forward reference is safe. */
   let projectManager: ProjectManager;
   const workspaceManager = new WorkspaceManager(
     manager,
@@ -94,28 +90,26 @@ async function main(): Promise<void> {
     (repoPath) => workspaceManager.list().some((w) => w.repoPath === repoPath),
     (msg) => broadcast(msg),
   );
-  // Gets the SAME `driver` instance the SessionManager holds — TeamManager
-  // uses it only for detached `sendKeys` (front-text delivery); every other
-  // session operation stays behind the SessionManager.
+  /** Gets the SAME `driver` instance the SessionManager holds — TeamManager
+   * uses it only for detached `sendKeys` (front-text delivery); every other
+   * session operation stays behind the SessionManager. */
   const teamManager = new TeamManager(manager, workspaceManager, (msg) => broadcast(msg), driver);
 
-  // Reattach tmux-surviving sessions, then regroup persisted teams against
-  // the sessions that actually came back (order matters — team liveness
-  // reads the reconciled session map), then reconcile persisted workspaces
-  // against real git state — all before the server starts accepting
-  // connections, so the first `hello` already reflects them.
+  /** Order matters: sessions reattach first, teams regroup against the
+   * reconciled session map, then workspaces reconcile against real git state —
+   * all before the server accepts connections, so the first `hello` already
+   * reflects them. */
   await manager.reconcile();
   teamManager.reconcile();
   await workspaceManager.init();
 
-  // Bridges each session's usage status-file → the session's `usage` bag.
-  // Generic: the watcher forwards raw JSON, the session adapter parses it.
+  /** Bridges each session's usage status-file → the session's `usage` bag.
+   * Generic: the watcher forwards raw JSON, the session adapter parses it. */
   const stopUsageWatcher = startUsageWatcher((sessionId, raw) => manager.applyUsage(sessionId, raw));
 
-  // Bridges the tmux `pane-died` hook's exit files → real per-session exit
-  // codes. Only meaningful under tmux (pty sources its code from the PTY's own
-  // exit); started after `reconcile()` so boot-time leftover files are handled
-  // there first, not raced by a live event. No-op disposer otherwise.
+  /** Bridges the tmux `pane-died` hook's exit files → real per-session exit
+   * codes; started after `reconcile()` so boot-time leftover files are handled
+   * there first, not raced by a live event. No-op disposer under pty. */
   const stopExitWatcher =
     driver.id === 'tmux'
       ? startExitWatcher((name, code) => manager.applyBackendExit(name, code))
@@ -160,10 +154,9 @@ async function main(): Promise<void> {
     );
   }
 
-  // Auto-sync sweep: fires at most once per configured interval, checked on
-  // a fixed short tick rather than a rescheduled timer (see
-  // `AUTO_SYNC_TICK_MS`) — simplest way to react to the interval changing
-  // (or turning on/off) in Settings without any cross-module event wiring.
+  /** Auto-sync sweep: fires at most once per configured interval, checked on a
+   * fixed short tick (see `AUTO_SYNC_TICK_MS`) — simplest way to react to the
+   * interval changing in Settings without cross-module event wiring. */
   let lastAutoSyncAt = 0;
   const autoSyncTimer = setInterval(() => {
     const minutes = settingsManager.get().git.autoSyncIntervalMinutes;

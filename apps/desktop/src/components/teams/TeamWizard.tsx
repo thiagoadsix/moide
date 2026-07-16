@@ -28,6 +28,7 @@ import type {
   CreateTeamOpts,
   CreateTeamResult,
   SuggestTeamOpts,
+  SuggestTeamProgress,
   SuggestTeamResult,
 } from '../../App';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -138,8 +139,22 @@ interface Props {
   onFetchBranches(repoPath: string): void;
   onCreateTeam(opts: CreateTeamOpts): Promise<CreateTeamResult>;
   onSuggestTeam(opts: SuggestTeamOpts): Promise<SuggestTeamResult>;
+  /** Live log of the in-flight `team.suggest` (owned by App, reset per
+   * request) — rendered as a streaming activity well while `suggesting`. */
+  suggestProgress: SuggestTeamProgress[];
   onCreated(teamId: string): void;
 }
+
+const SUGGEST_PROGRESS_KINDS = new Set([
+  'context',
+  'started',
+  'reading',
+  'searching',
+  'running',
+  'browsing',
+  'tool',
+  'writing',
+]);
 
 export function TeamWizard(props: Props) {
   const { open, projects, branches, teams, settings } = props;
@@ -310,7 +325,9 @@ export function TeamWizard(props: Props) {
         return [
           ...(lead ? [{ ...lead, front: result.lead?.trim() ? result.lead : lead.front }] : []),
           ...workers,
-          ...(reviewer ? [reviewer] : []),
+          ...(reviewer
+            ? [{ ...reviewer, front: result.reviewer?.trim() ? result.reviewer : reviewer.front }]
+            : []),
         ];
       });
       setSuggestionApplied(true);
@@ -347,12 +364,12 @@ export function TeamWizard(props: Props) {
 
   const close = () => props.onOpenChange(false);
 
-  /** The lead's front carries the context references — the one member that
-   * distributes work receives every attached file/link, appended after
-   * whatever briefing the form holds. */
-  const leadFrontWithContext = (front: string): string | undefined => {
-    const base = front.trim();
-    if (contextItems.length === 0) return base || undefined;
+  /** Lead and reviewer fronts carry the context references — the lead
+   * distributes them, the reviewer validates the diff against them (see the
+   * reviewer role template). Workers get only their own front. */
+  const frontWithContext = (m: MemberDraft): string | undefined => {
+    const base = m.front.trim();
+    if (m.role === 'worker' || contextItems.length === 0) return base || undefined;
     const block = `${t('teams.wizard.context.deliveredHeader')}\n${contextItems
       .map((item) => `- ${item}`)
       .join('\n')}`;
@@ -373,7 +390,7 @@ export function TeamWizard(props: Props) {
       members: members.map((m) => ({
         name: m.name.trim(),
         role: m.role,
-        front: m.role === 'lead' ? leadFrontWithContext(m.front) : m.front.trim() || undefined,
+        front: frontWithContext(m),
         roleInstruction: m.instruction?.trim() ? m.instruction : undefined,
       })),
     });
@@ -393,6 +410,11 @@ export function TeamWizard(props: Props) {
       });
     }
   };
+
+  const progressLine = (p: SuggestTeamProgress): string =>
+    SUGGEST_PROGRESS_KINDS.has(p.kind)
+      ? t(`teams.wizard.context.progress.${p.kind}`, { detail: p.detail ?? '' }).trim()
+      : (p.detail ?? p.kind);
 
   const renderWizardError = (error: WizardError | null): string | null => {
     if (!error) return null;
@@ -772,6 +794,35 @@ export function TeamWizard(props: Props) {
                 </span>
               ) : null}
             </div>
+            {suggesting && props.suggestProgress.length > 0 ? (
+              <div
+                role="log"
+                aria-live="polite"
+                className="flex min-w-0 flex-col gap-1 rounded-md border border-border bg-card px-2.5 py-2"
+              >
+                {props.suggestProgress.slice(-4).map((p, i, shown) => {
+                  const latest = i === shown.length - 1;
+                  return (
+                    <span
+                      key={props.suggestProgress.length - shown.length + i}
+                      className={cn(
+                        'flex min-w-0 items-center gap-1.5 font-mono text-[10.5px] leading-[1.5]',
+                        latest ? 'text-foreground' : 'text-muted-foreground',
+                      )}
+                    >
+                      {latest ? (
+                        <Lamp status="running" className="flex-none" />
+                      ) : (
+                        <span aria-hidden className="w-[9px] flex-none" />
+                      )}
+                      <span className="min-w-0 truncate duration-150 animate-in fade-in motion-reduce:animate-none">
+                        {progressLine(p)}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : null}
             {suggestErrorContent ? (
               <p role="alert" className="m-0 break-words text-[11.5px] leading-[1.45] text-destructive">
                 {suggestErrorContent}
@@ -924,7 +975,7 @@ export function TeamWizard(props: Props) {
                 {memberPlans.map(({ member, tmuxSession }) => {
                   const hasFront =
                     member.front.trim() !== '' ||
-                    (member.role === 'lead' && contextItems.length > 0);
+                    (member.role !== 'worker' && contextItems.length > 0);
                   return (
                     <div key={member.key} className="flex min-w-0 flex-col gap-1">
                       <p className="m-0 flex items-center gap-1.5 text-[11.5px] font-medium text-foreground">

@@ -14,6 +14,7 @@ import {
   sessionUsageFilePath,
   sessionsFilePath,
   tmuxExitStatusFilePath,
+  transcriptFilePath,
   writeJsonFile,
 } from '../lib/config.js';
 import { createBelScanner } from '../lib/term-scan.js';
@@ -58,6 +59,9 @@ interface ManagedSession {
   backendSessionId?: string;
   /** Lazy per-session BEL scanner — OSC-open state must persist across chunks. */
   belScanner?: (chunk: Buffer) => boolean;
+  /** Daemon-side transcript tee, opened only when the driver keeps no native
+   * transcript (pty) AND session history is enabled in Settings. */
+  transcriptStream?: fs.WriteStream;
 }
 
 /** What survives a daemon restart (mirrors `WorkspaceManager`'s
@@ -113,6 +117,9 @@ export class SessionManager {
     /** Whether the usage badge is enabled in Settings — read live at launch
      * time; optional so callers/tests that don't care compile unchanged. */
     private getContextCaptureEnabled: () => boolean = () => false,
+    /** Whether Settings' session-history retention is on — read live, so
+     * remove/sweep decisions honor the value at the moment they run. */
+    private getSessionHistoryEnabled: () => boolean = () => false,
   ) {}
 
   list(): SessionInfo[] {
@@ -420,9 +427,12 @@ export class SessionManager {
   }
 
   /** Deletes `<name>.log` transcripts with no matching persisted session —
-   * the transcript mirror of `sweepOrphanExitFiles` (OBS-01). Best-effort. */
+   * the transcript mirror of `sweepOrphanExitFiles` (OBS-01). Best-effort.
+   * Skipped entirely while session history is enabled: kept transcripts of
+   * removed sessions ARE the history. */
   private sweepOrphanTranscriptFiles(keep: Set<string>): void {
     if (!this.driver.transcriptPath) return;
+    if (this.getSessionHistoryEnabled()) return;
     const dir = ensureTranscriptsDir();
     let entries: string[];
     try {
@@ -536,6 +546,18 @@ export class SessionManager {
     };
     this.sessions.set(id, managed);
 
+    if (!this.driver.transcriptPath && this.getSessionHistoryEnabled()) {
+      try {
+        ensureTranscriptsDir();
+        const stream = fs.createWriteStream(transcriptFilePath(id), { flags: 'a', mode: 0o600 });
+        stream.on('error', (err) => console.error('[session-manager] transcript tee error:', err));
+        managed.transcriptStream = stream;
+        managed.disposers.push(() => stream.end());
+      } catch (err) {
+        console.error('[session-manager] transcript tee failed:', err);
+      }
+    }
+
     /** OSC title-watching is gated on the adapter's `dynamicTitle` opt-in: a
      * raw shell's themed prompt re-emits its own OSC title on every redraw,
      * which would clobber the assigned session name. */
@@ -553,6 +575,7 @@ export class SessionManager {
     managed.disposers.push(
       session.onData((data) => {
         this.appendBuffer(managed, data);
+        managed.transcriptStream?.write(data);
         titleWatcher?.feed(data);
         const msg: ServerMessage = { type: 'session.output', sessionId: id, data };
         for (const sub of managed.subscribers) sub(msg);
@@ -711,7 +734,8 @@ export class SessionManager {
   }
 
   /** Removes an already-exited session from the list, dropping its usage
-   * snapshot and transcript file (OBS-01) and resolving pending settle waiters. */
+   * snapshot and — unless session history is enabled — its transcript file
+   * (OBS-01), and resolving pending settle waiters. */
   remove(sessionId: string): void {
     const managed = this.mustGet(sessionId);
     if (managed.info.status === 'running') {
@@ -719,10 +743,12 @@ export class SessionManager {
     }
     this.sessions.delete(sessionId);
     fs.rm(sessionUsageFilePath(sessionId), { force: true }, () => {});
-    const transcript = managed.backendSessionId
-      ? this.driver.transcriptPath?.(managed.backendSessionId)
-      : undefined;
-    if (transcript) fs.rm(transcript, { force: true }, () => {});
+    if (!this.getSessionHistoryEnabled()) {
+      const transcript = managed.backendSessionId
+        ? this.driver.transcriptPath?.(managed.backendSessionId)
+        : transcriptFilePath(sessionId);
+      if (transcript) fs.rm(transcript, { force: true }, () => {});
+    }
     for (const waiter of [...(this.settleWaiters.get(sessionId) ?? [])]) waiter.finish('timeout');
     this.persist();
     this.broadcastAll({ type: 'session.removed', sessionId });
@@ -739,6 +765,7 @@ export class SessionManager {
     }
     if (!this.driver.caps.survivesDaemonRestart) {
       for (const managed of this.sessions.values()) {
+        managed.transcriptStream?.end();
         managed.session?.kill();
       }
     }

@@ -102,12 +102,22 @@ export interface SuggestTeamOpts {
   locale?: string;
 }
 
+/** One summarized live step of an in-flight `team.suggest` — `kind` is a
+ * stable slug the wizard translates, `detail` interpolates into the copy. */
+export interface SuggestTeamProgress {
+  kind: string;
+  detail?: string;
+}
+
 /** Same round-trip contract as `CreateTeamResult`: resolved by
  * `team.suggestion` (ok, with the draft) or a typed `error`. */
 export interface SuggestTeamResult {
   ok: boolean;
   workers?: { name: string; front: string }[];
   lead?: string;
+  /** Validation brief for the reviewer — the checks against the supplied
+   * context that must hold for the work to count as applied. */
+  reviewer?: string;
   code?: string;
   message?: string;
   params?: Record<string, string>;
@@ -160,6 +170,9 @@ export default function App() {
    * the roster replaces the pane view; picking a session clears it back to
    * terminals. Always `null` on non-team paths, so they are untouched. */
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+  /** Live log of the wizard's in-flight `team.suggest` (reset per request) —
+   * fed by `team.suggest.progress` broadcasts for the pending requestId. */
+  const [suggestProgress, setSuggestProgress] = useState<SuggestTeamProgress[]>([]);
   /** Whether the team-creation wizard dialog is showing — opened by the
    * sidebar's "Novo time" (already gated there on the tmux backend). */
   const [teamWizardOpen, setTeamWizardOpen] = useState(false);
@@ -205,6 +218,7 @@ export default function App() {
     onboarding: { completedTours: {} },
     contextIndicator: { enabled: false, fields: DEFAULT_CONTEXT_INDICATOR_FIELDS },
     backendPreference: 'auto',
+    sessionHistory: { enabled: false },
   });
   /** Tour completions applied locally, kept so a completion that never reached
    * the daemon (socket down at the time) can be re-sent on the next `hello`
@@ -353,11 +367,22 @@ export default function App() {
         case 'team.updated':
           setTeams((prev) => upsertTeam(prev, msg.team));
           break;
+        case 'team.removed':
+          setTeams((prev) => prev.filter((team) => team.id !== msg.teamId));
+          setSelectedTeamId((prev) => (prev === msg.teamId ? null : prev));
+          break;
+        case 'team.suggest.progress':
+          if (pendingTeamSuggests.current.has(msg.requestId)) {
+            setSuggestProgress((prev) =>
+              [...prev, { kind: msg.kind, detail: msg.detail }].slice(-100),
+            );
+          }
+          break;
         case 'team.suggestion': {
           const resolve = pendingTeamSuggests.current.get(msg.requestId);
           if (resolve) {
             pendingTeamSuggests.current.delete(msg.requestId);
-            resolve({ ok: true, workers: msg.workers, lead: msg.lead });
+            resolve({ ok: true, workers: msg.workers, lead: msg.lead, reviewer: msg.reviewer });
           }
           break;
         }
@@ -535,6 +560,7 @@ export default function App() {
    * its form, nothing is created. */
   const suggestTeam = (opts: SuggestTeamOpts): Promise<SuggestTeamResult> => {
     const requestId = crypto.randomUUID();
+    setSuggestProgress([]);
     const promise = new Promise<SuggestTeamResult>((resolve) => {
       pendingTeamSuggests.current.set(requestId, resolve);
     });
@@ -546,6 +572,12 @@ export default function App() {
       locale: opts.locale,
     });
     return promise;
+  };
+
+  /** Removes an ended team's record — the daemon broadcasts `team.removed`,
+   * which every client (including this one) applies to its list. */
+  const removeTeam = (teamId: string) => {
+    client.send({ type: 'team.remove', teamId });
   };
 
   /** Asks the daemon which setup scripts would run for `repoPath` — the
@@ -732,7 +764,12 @@ export default function App() {
         style={{ '--sidebar-width': '300px' } as React.CSSProperties}
       >
         <TitleBar />
-        <div className="flex min-h-0 flex-1 bg-background p-2.5 will-change-transform">
+        {/** No `pl`: the floating sidebar is `fixed` and sits on the wrapper's
+         * padding-box origin, ignoring left padding that flow content pays —
+         * a wrapper `pl` would double-count against the sidebar container's
+         * own `p-2.5`, making the sidebar↔pane gap wider than every other
+         * gutter. The sidebar's container padding supplies the left gutter. */}
+        <div className="flex min-h-0 flex-1 bg-background py-2.5 pr-2.5 will-change-transform">
           <Sidebar
             adapters={adapters}
             workspaces={workspaces}
@@ -772,7 +809,7 @@ export default function App() {
             onUpdateSettings={updateSettings}
           />
 
-          <main className="ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)] transition-[margin] duration-200 ease-linear peer-data-[state=collapsed]:ml-0">
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_28px_-12px_rgba(0,0,0,0.6)] transition-[margin] duration-200 ease-linear peer-data-[state=collapsed]:ml-2.5">
             {selectedTeam ? (
               <TeamRoster
                 team={selectedTeam}
@@ -781,6 +818,7 @@ export default function App() {
                 adapters={adapters}
                 contextIndicator={settings.contextIndicator}
                 onSelectSession={selectSession}
+                onRemoveTeam={removeTeam}
               />
             ) : (
               <PaneView
@@ -813,6 +851,7 @@ export default function App() {
           onFetchBranches={fetchBranches}
           onCreateTeam={createTeam}
           onSuggestTeam={suggestTeam}
+          suggestProgress={suggestProgress}
           onCreated={selectTeam}
         />
         <TourOverlay />
