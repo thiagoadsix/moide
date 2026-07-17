@@ -7,4 +7,6 @@ export {
   workerRoleTemplate,
   reviewerRoleTemplate,
   renderInstruction,
+  resolveRoleTemplate,
 } from '@moide/protocol';
+export type { RoleInstructionTemplates } from '@moide/protocol';

@@ -18,7 +18,7 @@ import {
   writeJsonFile,
 } from '../lib/config.js';
 import { gatesDir } from '../lib/gates.js';
-import { builtinRoleTemplates, renderInstruction } from '../lib/role-templates.js';
+import { renderInstruction, resolveRoleTemplate, type RoleInstructionTemplates } from '../lib/role-templates.js';
 import type { SessionManager, Subscriber } from './session-manager.js';
 import type { WorkspaceManager } from './workspace-manager.js';
 
@@ -114,6 +114,10 @@ export class TeamManager {
      * (spec team-adopt-workspace) — wins over `baseBranch` when both are set. */
     workspaceId?: string;
     members: { name: string; role: TeamRole; front?: string; roleInstruction?: string; ownedPaths?: string }[];
+    /** Per-team role-template override (wizard), stored on the record; wins over the global tier. */
+    roleInstructions?: RoleInstructionTemplates;
+    /** The global Settings templates (server injects `settingsManager.get().roleInstructions`); base below any per-team override. */
+    globalRoleInstructions?: RoleInstructionTemplates;
     cols: number;
     rows: number;
   }): Promise<TeamInfo> {
@@ -206,6 +210,7 @@ export class TeamManager {
         members: [],
         status: 'active',
         gates: [],
+        roleInstructions: opts.roleInstructions,
         createdAt: Date.now(),
       },
     };
@@ -221,9 +226,10 @@ export class TeamManager {
       usedMemberSlugs.add(memberSlug);
 
       /** Resolved BEFORE spawning so a failed-to-start member still records the exact instruction it would have launched with — a later respawn reuses this text verbatim (TEAM-08 AC2). A wizard-edited `roleInstruction` launches verbatim in place of the rendered default. */
+      const base = resolveRoleTemplate(member.role, opts.roleInstructions, opts.globalRoleInstructions);
       const renderedInstruction = member.roleInstruction?.trim()
         ? member.roleInstruction
-        : renderInstruction(builtinRoleTemplates[member.role], {
+        : renderInstruction(base, {
             team: name,
             workspace: workspace.worktreePath,
             branch,
