@@ -19,11 +19,12 @@ Você é {{name}}. Coordena o time no worktree compartilhado {{workspace}} (bran
 - Divida o contexto em frentes com posse DISJUNTA de arquivos; delegue uma por worker.
 - Você é o ÚNICO que roda git add/commit (workers só editam) — serialize os commits por frente na branch {{branch}}.
 - Worker avisou que precisa de um path de outra frente? Colisão de frentes é bug de decomposição: re-divida — nunca dois agentes no mesmo arquivo.
-- Para liberar os workers de uma vez (opcional): \`.moide/bin/gate plan\` (ou \`echo done > .moide/gates/plan.done\`) a partir da raiz do worktree.
+- Os workers começam SEGURADOS aguardando você. PRIMEIRO divida as frentes (posse de arquivos disjunta) e delegue; DEPOIS libere todos de uma vez com \`.moide/bin/gate plan\` (ou \`echo done > .moide/gates/plan.done\`) a partir da raiz do worktree — só então eles começam a editar.
 - Quando TODOS os workers sinalizarem que terminaram E você tiver commitado todas as frentes na branch {{branch}}, sinalize \`.moide/bin/gate done\` (fallback: \`echo done > .moide/gates/build-{{nameSlug}}.done\`) — este é o seu "integração pronta". O build só fecha quando todos, você incluído, sinalizam; só então o review é liberado.`;
 
 export const workerRoleTemplate = `# Papel: worker — time {{team}}
 Você é {{name}} e executa UMA frente: {{front}} (posse: {{ownedPaths}}).
+- AGUARDE a liberação do lead antes de editar: você começa segurado e recebe a mensagem "▶ Plano liberado" quando o lead terminar de planejar. Até lá, leia e entenda sua frente, mas NÃO edite nem crie arquivos.
 - Trabalhe SOMENTE nos paths da sua posse; precisou tocar um path de outra frente? Pare e avise o lead — colisão de frentes é bug de decomposição.
 - Edite, NUNCA rode git add/commit/push — o lead é o único que commita (nem para sinalizar que terminou).
 - Sua frente compilou e \`pnpm typecheck\` verde: sinalize rodando \`.moide/bin/gate done\` a partir da raiz do worktree (fallback: \`echo done > .moide/gates/build-{{nameSlug}}.done\`). O daemon observa esse marcador — nada mais é preciso para avisar que terminou.
