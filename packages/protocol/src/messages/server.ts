@@ -163,7 +163,8 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   /** Live progress while a `team.suggest` drafts — one summarized step of
    * what the drafting agent is doing right now. `kind` is a stable slug the
    * UI translates (`context`, `started`, `reading`, `searching`, `running`,
-   * `browsing`, `tool`, `writing`); `detail` interpolates into the copy. */
+   * `browsing`, `tool`, `writing`, `deterministic`); `detail` interpolates
+   * into the copy. */
   z.object({
     type: z.literal('team.suggest.progress'),
     requestId: z.string(),
@@ -177,9 +178,18 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('team.suggestion'),
     requestId: z.string(),
-    workers: z.array(z.object({ name: z.string(), front: z.string() })),
+    workers: z.array(
+      z.object({
+        name: z.string(),
+        front: z.string(),
+        ownedPaths: z.string().optional(),
+        rationale: z.string().optional(),
+        taskRefs: z.array(z.string()).optional(),
+      }),
+    ),
     lead: z.string(),
     reviewer: z.string(),
+    source: z.enum(['deterministic', 'planner']).default('planner'),
   }),
   /** Reply to `team.merge` — `ok:false` carries a `reason` (dirty worktree,
    * merge conflict, gates not satisfied); a successful merge also flips the

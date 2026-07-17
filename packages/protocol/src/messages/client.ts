@@ -180,6 +180,9 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
         /** Wizard-edited role instruction (system prompt) — launches verbatim
          * in place of the daemon-rendered default template when present. */
         roleInstruction: z.string().optional(),
+        /** Owned paths (space-separated) for this member — auto-composition
+         * provenance; drives the reviewer's per-front `git diff -- <paths>`. */
+        ownedPaths: z.string().optional(),
       })
     ),
   }),

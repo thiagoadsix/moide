@@ -383,6 +383,7 @@ async function handle(
         workers: suggestion.workers,
         lead: suggestion.lead,
         reviewer: suggestion.reviewer,
+        source: suggestion.source,
       });
       break;
     }
