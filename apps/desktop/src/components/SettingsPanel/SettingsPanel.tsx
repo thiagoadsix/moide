@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Gauge, GitBranch, HelpCircle, Monitor, Moon, Settings as GeneralIcon, Sun, Terminal } from 'lucide-react';
+import { Gauge, GitBranch, HelpCircle, Monitor, Moon, Settings as GeneralIcon, Sun, Terminal, Users } from 'lucide-react';
 import type { AdapterInfo, AdapterLaunchOptions, AppSettings } from '@moide/protocol';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
@@ -14,15 +14,17 @@ import { AdapterSettingsSection } from './AdapterSettingsSection';
 import { ContextIndicatorSection } from './ContextIndicatorSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { HelpSection } from './HelpSection';
+import { RoleTemplatesSection } from './RoleTemplatesSection';
 import { WorktreeSetupSection } from './WorktreeSetupSection';
 import { rowHintClass, rowLabelClass, segmentedButtonClass, segmentedGroupClass } from './styles';
 
-type BuiltinSection = 'general' | 'git' | 'contextIndicator' | 'help';
+type BuiltinSection = 'general' | 'git' | 'contextIndicator' | 'roleTemplates' | 'help';
 
 const BUILTIN_SECTIONS: { id: BuiltinSection; icon: typeof GeneralIcon }[] = [
   { id: 'general', icon: GeneralIcon },
   { id: 'git', icon: GitBranch },
   { id: 'contextIndicator', icon: Gauge },
+  { id: 'roleTemplates', icon: Users },
   { id: 'help', icon: HelpCircle },
 ];
 
@@ -263,6 +265,13 @@ export function SettingsPanel({
                 <ContextIndicatorSection
                   value={settings.contextIndicator}
                   onChange={(contextIndicator) => onUpdateSettings({ contextIndicator })}
+                />
+              ) : null}
+
+              {section === 'roleTemplates' ? (
+                <RoleTemplatesSection
+                  value={settings.roleInstructions}
+                  onChange={(roleInstructions) => onUpdateSettings({ roleInstructions })}
                 />
               ) : null}
 
