@@ -145,6 +145,17 @@ export type WorkspaceInfo = z.infer<typeof WorkspaceInfoSchema>;
 export const TeamRoleSchema = z.enum(['lead', 'worker', 'reviewer']);
 export type TeamRole = z.infer<typeof TeamRoleSchema>;
 
+/** The three editable role templates. Each optional: absent/blank = fall through
+ * to the next precedence tier (per-team → global → built-in). `.default({})` on
+ * AppSettings keeps older settings.json parseable; `.optional()` on a team record
+ * keeps older teams.json parseable. */
+export const RoleInstructionTemplatesSchema = z.object({
+  lead: z.string().optional(),
+  worker: z.string().optional(),
+  reviewer: z.string().optional(),
+});
+export type RoleInstructionTemplates = z.infer<typeof RoleInstructionTemplatesSchema>;
+
 /**
  * One team member. A member IS a session with team metadata — `sessionId`
  * points at the `SessionInfo` it runs as, so attach/replay/watchers all flow
@@ -253,6 +264,11 @@ export const TeamInfoSchema = z.object({
    * marker files + session status. `.default([])` keeps older `teams.json`
    * (written before gates existed) parseable. */
   gates: z.array(GateInfoSchema).default([]),
+  /** Per-team override of the role templates, captured at create from the
+   * wizard. Wins over the global (Settings) template when resolving a member's
+   * base instruction. `.optional()` keeps older `teams.json` parseable; the
+   * member's actually-launched text is still frozen on `renderedInstruction`. */
+  roleInstructions: RoleInstructionTemplatesSchema.optional(),
   createdAt: z.number(),
 });
 export type TeamInfo = z.infer<typeof TeamInfoSchema>;
@@ -419,6 +435,11 @@ export const AppSettingsSchema = z.object({
    * planner bounds its prompt). `.default(...)` keeps older `settings.json`
    * parseable. */
   teamComposition: z.object({ maxWorkers: z.number() }).default({ maxWorkers: 5 }),
+  /** Team-wide role instruction templates, one optional markdown string per
+   * role. A blank/absent role falls through to the built-in default; a set one
+   * becomes the base the daemon renders (below any per-team or per-member
+   * override). `.default({})` keeps older `settings.json` parseable. */
+  roleInstructions: RoleInstructionTemplatesSchema.default({}),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 

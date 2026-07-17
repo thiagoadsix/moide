@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   backendPreference: 'auto',
   sessionHistory: { enabled: false },
   teamComposition: { maxWorkers: 5 },
+  roleInstructions: {},
 };
 
 /**

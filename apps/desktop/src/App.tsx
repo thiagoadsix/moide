@@ -275,6 +275,7 @@ export default function App() {
     backendPreference: 'auto',
     sessionHistory: { enabled: false },
     teamComposition: { maxWorkers: 5 },
+    roleInstructions: {},
   });
   /** Tour completions applied locally, kept so a completion that never reached
    * the daemon (socket down at the time) can be re-sent on the next `hello`
