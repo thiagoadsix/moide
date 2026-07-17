@@ -243,7 +243,12 @@ export class TeamManager {
           rows: opts.rows,
           roleInstruction: renderedInstruction,
           backendSessionName: `${teamSlug}--${memberSlug}`,
-          tags: { team: teamSlug, role: member.role, member: memberSlug },
+          tags: {
+            team: teamSlug,
+            role: member.role,
+            member: memberSlug,
+            ...(member.ownedPaths?.trim() ? { owns: member.ownedPaths.trim() } : {}),
+          },
           env: {
             MOIDE_MEMBER_SLUG: memberSlug,
             MOIDE_GATES_DIR: gatesDir(workspace.worktreePath),
