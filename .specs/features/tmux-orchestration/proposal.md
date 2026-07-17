@@ -17,7 +17,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | ✅ Shipped 2026-07-16 ([tasks](03-control/tasks.md)) |
 | 4 · Coordination | [`04-coordination/`](04-coordination/spec.md) ([design](04-coordination/design.md) · [tasks](04-coordination/tasks.md)) | typed lifecycle gates on a **marker-file + `fs.watch`** substrate (daemon-owned truth on `TeamInfo.gates`, broadcast via `team.updated`; `wait-for`/`-CC` unused) + gate bar + reviewer flow (cyclic reject) + gated merge step | 1, 2 | ✅ Implemented — scaffold + [4b](04b-coordination-hardening/spec.md) hardening; `coord-e2e` green |
 | 4b · Coordination hardening | [`04b-coordination-hardening/`](04b-coordination-hardening/spec.md) ([design](04b-coordination-hardening/design.md) · [tasks](04b-coordination-hardening/tasks.md)) | close the etapa-4 scaffold→real gap: **lead deadlocks the build gate** (lead is a build slot but its template never signals → merge never unblocks, fires on every team), slug-mismatch marker bug + de-dup collision (silent hang), single persisted member slug as the one identity, durable `failed-<slug>` marker (+ opt-in tmux `pane-died` accelerator), honest reviewer degradation on empty `ownedPaths`, `.moide/bin/gate` helper, reproducible real-agent e2e | 4 | ✅ Implemented 2026-07-16 — typecheck + unit + `coord-e2e` green (T1–T7, T9) |
-| 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
+| 5 · Auto-composition | [`05-auto-composition/`](05-auto-composition/spec.md) ([design](05-auto-composition/design.md) · [tasks](05-auto-composition/tasks.md)) | context sources → proposed team: planner one-shot (`team-suggest.ts`) + **deterministic `tasks.md` tier** (`lib/compose-tasks.ts` — disjoint file-ownership subgraphs = fronts, no LLM) behind a router; **`ownedPaths` provenance threaded end-to-end** (the keystone — now feeds 4b's per-front reviewer `git diff -- <paths>`) + worker-count cap setting (`maxWorkers`) + optional tmux `@owns` | 1, 4b (reviewer is the consumer) | ✅ Implemented 2026-07-16 — typecheck + 52 unit + `compose-e2e` + `coord-e2e` green (T1–T10) |
 | 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
 
 Mapping to the journey prototype: etapa 1 = the spine (wizard → provision → roster);
@@ -143,6 +143,22 @@ Rules that make it safe:
   local, provider-mixed agent-team.
 
 ## Auto-composition from context (team size proposed, not typed)
+
+> **Etapa 5 status (2026-07-16, implemented — T1–T10):** BOTH tiers now ship behind a router in
+> `team-suggest.ts`. **Deterministic tier** (`lib/compose-tasks.ts`, unit-tested): a single
+> tlc-`tasks.md` context is parsed into disjoint file-ownership fronts with NO agent call —
+> instant, explainable (`taskRefs` + `rationale` per front), shared-dependency roots go to the
+> lead; low-confidence parse falls back to the planner. **Planner tier** (the prior scaffold):
+> unstructured context still runs the adapter CLI headless (`claude -p --output-format
+> stream-json`), now also emitting `ownedPaths`. Both honor the **`maxWorkers`** cap
+> (`AppSettings.teamComposition`, default 5). **Keystone shipped:** a member's `ownedPaths` is
+> threaded end-to-end (suggestion → wizard `MemberDraft`, editable → `team.create` →
+> `TeamMemberInfo.ownedPaths` → `renderInstruction`), so 4b's per-front reviewer `git diff --
+> <paths>` (HARD-05) — which sat inert with no producer — now lights up with no gate-manager
+> change; proven by `compose-e2e` (real daemon: tasks.md → members carry the composed paths).
+> Ownership is also mirrored to a tmux `@owns` user-option (visibility only; `TeamInfo` stays
+> truth). tmux is upstream-irrelevant to the tiers themselves (deterministic = pure parse;
+> planner = a throwaway `child_process`, not a session). See `05-auto-composition/design.md`.
 
 Instead of the user hand-picking N members, the wizard accepts **context sources** (spec.md,
 tasks.md, a folder of .md, a Notion page URL) and proposes the composition. Two tiers:
