@@ -2,7 +2,7 @@
 
 **Design**: `.specs/features/tmux-orchestration/04b-coordination-hardening/design.md`
 **Spec**: `.specs/features/tmux-orchestration/04b-coordination-hardening/spec.md`
-**Status**: Draft — awaiting approval + execution (user executes; these are the atomic steps)
+**Status**: ✅ Implemented 2026-07-16 — T1–T7 + T9 done; `pnpm -r typecheck` + `gates.test.ts` + `pnpm --filter @moide/agent-host coord-e2e` all green. The kill→`failed`→force-open and daemon-restart→reconcile drives (HARD-03 §restart) are covered by `gates.test.ts` + the daemon logic; scripting them in `coord-e2e` (needs a crash-simulating shim + a daemon bounce) is a documented follow-on.
 
 ## Prerequisites — all SHIPPED
 

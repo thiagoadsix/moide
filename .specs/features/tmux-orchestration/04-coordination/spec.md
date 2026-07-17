@@ -3,7 +3,7 @@
 **Parent**: `.specs/features/tmux-orchestration/proposal.md` (source of truth — update its Roadmap table when this etapa changes status)
 **Prototype**: `prototypes/mockups/tmux-agent-teams/0-journey.html` (gate bar + done band / merge step = the coordination surface this etapa ships)
 **Depends on**: etapa 1 · Team core (shipped/spec'd) + etapa 2 · Observability (transcript watcher + silence state) — **⚠️ etapa 2 is not yet spec'd**; COORD-03/COORD-08/COORD-09 lean on the pipe-pane transcript + silence signal from etapa 2. If etapa 2 slips, the durable marker-file path (COORD-03) still stands alone; transcript re-derivation degrades to marker-file re-derivation.
-**Status**: Draft — awaiting approval
+**Status**: ✅ Implemented (`f9f3896` scaffold) + hardened in [`04b-coordination-hardening`](../04b-coordination-hardening/spec.md) — the slug/lead/durability gaps found on audit are fixed there and `coord-e2e` is green. Read 4b before extending this etapa.
 
 ## Problem Statement
 

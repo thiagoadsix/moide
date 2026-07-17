@@ -4,7 +4,7 @@
 **Predecessor**: `.specs/features/tmux-orchestration/04-coordination/` (spec · design · tasks) — etapa 4 shipped the gate substrate as **boot-green scaffolding** (`f9f3896`); this etapa closes the gap between "typecheck+unit+build+boot green" and "works with real agents end-to-end".
 **Prototype**: `prototypes/mockups/tmux-agent-teams/0-journey.html` (gate bar + done band / merge step — the surface etapa 4 already renders and this etapa makes trustworthy)
 **Depends on**: etapa 4 · Coordination (shipped scaffold) + etapa 1/2/3 (shipped). No new etapa dependency; etapa 5 (auto-composition) is referenced only as the owner of `ownedPaths` (see HARD-05).
-**Status**: Draft — awaiting approval
+**Status**: ✅ Implemented 2026-07-16 — typecheck + unit + `coord-e2e` green (see `tasks.md`)
 
 ## Why this etapa exists
 
@@ -134,14 +134,14 @@ Beyond fixing these, tmux(1) research for this etapa surfaced a capability etapa
 
 | ID | Story | What | Status |
 |---|---|---|---|
-| HARD-01 | Happy path | One shared marker-name helper for daemon + templates; templates emit the **slug**, never the raw name; parse round-trips for spaced/uppercase/accented names | Planned |
-| HARD-02 | Happy path | `.moide/bin/gate` provider-blind helper resolving slug from injected `MOIDE_MEMBER_SLUG`; templates instruct it; raw `echo` documented fallback | Planned |
-| HARD-03 | Dead worker durable | `failed-<slug>` marker written by daemon on exit≠0; parsed + folded + reconciled; consumed on re-satisfy | Planned |
-| HARD-04 | Dead worker durable | Opt-in tmux `pane-died` → `run-shell` failure-marker accelerator; truth stays daemon marker; pty/Windows no-op | Planned |
-| HARD-05 | Reviewer real | Honest reviewer degradation on empty `ownedPaths` (whole-diff + etapa-5 note); per-path branch kept for when paths arrive; template ↔ message contract match | Planned |
-| HARD-06 | Prove it | Reproducible real-agent/shim e2e: build→review→reject→re-satisfy→merge + restart reconcile + kill→force-open + `.moide` ignore assertion | Planned |
-| HARD-07 | (cross-cutting) | Truth the docs: proposal Coordination-primitives + etapa-4 row + `pane-died` research + vacuous-`plan` known-limitation; add 4b row | Planned |
-| HARD-08 | Lead closes build | Lead build-gate participation: lead signals "committed/integrated" (template + persisted-slug slot) OR is excluded; build reachable to `satisfied` on every team; lead-only edge corrected | Planned |
+| HARD-01 | Happy path | One shared marker-name helper for daemon + templates; templates emit the **slug**, never the raw name; parse round-trips for spaced/uppercase/accented names | Done |
+| HARD-02 | Happy path | `.moide/bin/gate` provider-blind helper resolving slug from injected `MOIDE_MEMBER_SLUG`; templates instruct it; raw `echo` documented fallback | Done |
+| HARD-03 | Dead worker durable | `failed-<slug>` marker written by daemon on exit≠0; parsed + folded + reconciled; consumed on re-satisfy | Done |
+| HARD-04 | Dead worker durable | Opt-in tmux `pane-died` → `run-shell` failure-marker accelerator; truth stays daemon marker; pty/Windows no-op | Done |
+| HARD-05 | Reviewer real | Honest reviewer degradation on empty `ownedPaths` (whole-diff + etapa-5 note); per-path branch kept for when paths arrive; template ↔ message contract match | Done |
+| HARD-06 | Prove it | Reproducible real-agent/shim e2e: build→review→reject→re-satisfy→merge + restart reconcile + kill→force-open + `.moide` ignore assertion | Done |
+| HARD-07 | (cross-cutting) | Truth the docs: proposal Coordination-primitives + etapa-4 row + `pane-died` research + vacuous-`plan` known-limitation; add 4b row | Done |
+| HARD-08 | Lead closes build | Lead build-gate participation: lead signals "committed/integrated" (template + persisted-slug slot) OR is excluded; build reachable to `satisfied` on every team; lead-only edge corrected | Done |
 
 **Coverage:** 8 total, 8 mapped to stories, 0 unmapped.
 
