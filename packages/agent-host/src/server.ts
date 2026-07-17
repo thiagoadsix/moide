@@ -333,6 +333,8 @@ async function handle(
         baseBranch: msg.baseBranch,
         workspaceId: msg.workspaceId,
         members: msg.members,
+        roleInstructions: msg.roleInstructions,
+        globalRoleInstructions: settingsManager.get().roleInstructions,
         cols: 80,
         rows: 24,
       });
