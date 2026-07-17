@@ -18,7 +18,7 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | 4 · Coordination | [`04-coordination/`](04-coordination/spec.md) ([design](04-coordination/design.md) · [tasks](04-coordination/tasks.md)) | typed lifecycle gates on a **marker-file + `fs.watch`** substrate (daemon-owned truth on `TeamInfo.gates`, broadcast via `team.updated`; `wait-for`/`-CC` unused) + gate bar + reviewer flow (cyclic reject) + gated merge step | 1, 2 | ✅ Implemented — scaffold + [4b](04b-coordination-hardening/spec.md) hardening; `coord-e2e` green |
 | 4b · Coordination hardening | [`04b-coordination-hardening/`](04b-coordination-hardening/spec.md) ([design](04b-coordination-hardening/design.md) · [tasks](04b-coordination-hardening/tasks.md)) | close the etapa-4 scaffold→real gap: **lead deadlocks the build gate** (lead is a build slot but its template never signals → merge never unblocks, fires on every team), slug-mismatch marker bug + de-dup collision (silent hang), single persisted member slug as the one identity, durable `failed-<slug>` marker (+ opt-in tmux `pane-died` accelerator), honest reviewer degradation on empty `ownedPaths`, `.moide/bin/gate` helper, reproducible real-agent e2e | 4 | ✅ Implemented 2026-07-16 — typecheck + unit + `coord-e2e` green (T1–T7, T9) |
 | 5 · Auto-composition | [`05-auto-composition/`](05-auto-composition/spec.md) ([design](05-auto-composition/design.md) · [tasks](05-auto-composition/tasks.md)) | context sources → proposed team: planner one-shot (`team-suggest.ts`) + **deterministic `tasks.md` tier** (`lib/compose-tasks.ts` — disjoint file-ownership subgraphs = fronts, no LLM) behind a router; **`ownedPaths` provenance threaded end-to-end** (the keystone — now feeds 4b's per-front reviewer `git diff -- <paths>`) + worker-count cap setting (`maxWorkers`) + optional tmux `@owns` | 1, 4b (reviewer is the consumer) | ✅ Implemented 2026-07-16 — typecheck + 52 unit + `compose-e2e` + `coord-e2e` green (T1–T10) |
-| 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
+| 6 · Role settings | [`06-role-settings/`](06-role-settings/spec.md) ([design](06-role-settings/design.md) · [tasks](06-role-settings/tasks.md)) | Settings → Times (3 global role templates, editable) + per-team override on the team record; resolved per-member verbatim > per-team > global > built-in, **frozen at create** (editing templates never rewrites a live team). One `resolveRoleTemplate` + reused `RoleTemplatesEditor`; injection unchanged (`--append-system-prompt`) | 1 | ✅ Implemented 2026-07-17 — 4/4 typecheck + 60 unit + role-templates-e2e green (T1–T12) |
 
 Mapping to the journey prototype: etapa 1 = the spine (wizard → provision → roster);
 2–4 = the cockpit's live signals and actions; 5 = the "contexto → agentes" section; 6 = the
@@ -182,6 +182,17 @@ not a worker — same pattern we used implementing the tmux-backend feature itse
 
 ## Role instructions (how each member knows its job)
 
+> **Etapa 6 status (2026-07-17, implemented — T1–T12):** the built-in role templates are now
+> **editable globally** (Settings → Role templates, `AppSettings.roleInstructions`) and
+> **overridable per-team** (`TeamInfo.roleInstructions`, a wizard collapsible on `team.create`),
+> resolved by one pure `resolveRoleTemplate` (per-team > global > built-in) beneath the pre-existing
+> per-member verbatim override. Resolution + render happen **once at create** and freeze on
+> `renderedInstruction`, so editing a template never disturbs a running team. One reusable
+> `RoleTemplatesEditor` backs both the Settings section and the wizard. Injection unchanged
+> (`--append-system-prompt`); tmux is upstream-irrelevant (an optional `@role-source` user-option
+> mirror, reusing etapa-5's `@owns` path, was speced but is not required). See
+> `06-role-settings/design.md`.
+
 Two instruction layers, injected differently:
 
 1. **Role instruction** — a stable markdown template per role (lead/worker/reviewer) owning the
@@ -198,10 +209,18 @@ Two instruction layers, injected differently:
 Why not CLAUDE.md: all members share one worktree, so a file can't differentiate members;
 launch flag + first message can.
 
-**Customization, 3 precedence levels**: per-team override (wizard shortcut, stored on the team
-record) > `AppSettings.teamRoleInstructions` (3 markdown templates, editable in Settings, zod
-`.default()` so old settings.json still parse) > built-in defaults. Templates support variables:
-`{{team}} {{workspace}} {{branch}} {{name}} {{front}} {{ownedPaths}}`.
+**Customization (shipped etapa 6)** — a member's launch instruction resolves by precedence,
+**once at team create** and then frozen on `TeamMemberInfo.renderedInstruction` (a respawn reuses
+that exact text — editing a template never rewrites a live team): **per-member verbatim override**
+(wizard per-member editor) > **per-team override** (`TeamInfo.roleInstructions`, a wizard collapsible
+that rides `team.create`) > **global templates** (`AppSettings.roleInstructions`, 3 markdown
+templates editable in Settings → Role templates, zod `.default({})` so old settings.json still parse)
+> **built-in defaults**. The three template tiers are resolved by one pure `resolveRoleTemplate`
+(protocol) and rendered by `renderInstruction`; the per-member verbatim override is used as-is.
+Templates support variables: `{{team}} {{workspace}} {{branch}} {{name}} {{nameSlug}} {{front}}
+{{ownedPaths}}` (note `{{nameSlug}}` — the renderer injects it for gate marker filenames). Injection
+is unchanged (`--append-system-prompt`); no adapter change. A blank template at any tier falls through
+to the next.
 
 ## Provider-agnostic (non-negotiable — see project memory)
 
