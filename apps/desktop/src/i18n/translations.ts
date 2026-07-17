@@ -272,6 +272,8 @@ const en: Dict = {
   'teams.wizard.member.instruction.reset': 'Restore default',
   'teams.wizard.member.instruction.hint':
     "Launches as this agent's system prompt — leave as-is (or clear) to use the default.",
+  'teams.wizard.roleTemplates.label': 'Role templates for this team',
+  'teams.wizard.roleTemplates.hint': 'Override the global templates for this team only.',
   'teams.error.suggestUnavailable':
     'No agent CLI available to draft a suggestion — is Claude Code installed?',
   'teams.error.suggestFailed':
@@ -392,6 +394,14 @@ const en: Dict = {
   'settings.contextIndicator.field.time': 'Total time',
   'settings.contextIndicator.field.apiTime': 'API time',
   'settings.contextIndicator.field.lines': 'Lines changed',
+  'settings.section.roleTemplates': 'Role templates',
+  'settings.roleTemplates.hint':
+    "Team-wide defaults for each role's launch instructions. Leave blank to use the built-in.",
+  'settings.roleTemplates.role.lead': 'Lead',
+  'settings.roleTemplates.role.worker': 'Worker',
+  'settings.roleTemplates.role.reviewer': 'Reviewer',
+  'settings.roleTemplates.vars.label': 'Available variables',
+  'settings.roleTemplates.reset': 'Reset to default',
   'tour.onboarding.name': 'Intro tour',
   'tour.onboarding.description': 'Get to know the main areas of moIDE.',
   'tour.onboarding.newWorkspace.title': 'Create a workspace',
@@ -700,6 +710,8 @@ const ptBR: Dict = {
   'teams.wizard.member.instruction.reset': 'Restaurar padrão',
   'teams.wizard.member.instruction.hint':
     'Vira o system prompt deste agente — deixe como está (ou limpe) para usar o padrão.',
+  'teams.wizard.roleTemplates.label': 'Modelos de papel deste time',
+  'teams.wizard.roleTemplates.hint': 'Sobrescreve os modelos globais só para este time.',
   'teams.error.suggestUnavailable':
     'Nenhum CLI de agente disponível para sugerir — o Claude Code está instalado?',
   'teams.error.suggestFailed':
@@ -817,6 +829,14 @@ const ptBR: Dict = {
   'settings.contextIndicator.field.time': 'Tempo total',
   'settings.contextIndicator.field.apiTime': 'Tempo de API',
   'settings.contextIndicator.field.lines': 'Linhas alteradas',
+  'settings.section.roleTemplates': 'Modelos de papel',
+  'settings.roleTemplates.hint':
+    'Padrões globais das instruções de cada papel no lançamento. Deixe em branco para usar o interno.',
+  'settings.roleTemplates.role.lead': 'Líder',
+  'settings.roleTemplates.role.worker': 'Worker',
+  'settings.roleTemplates.role.reviewer': 'Revisor',
+  'settings.roleTemplates.vars.label': 'Variáveis disponíveis',
+  'settings.roleTemplates.reset': 'Restaurar padrão',
   'tour.onboarding.name': 'Tour de introdução',
   'tour.onboarding.description': 'Conheça as áreas principais do moIDE.',
   'tour.onboarding.newWorkspace.title': 'Criar um workspace',
