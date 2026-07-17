@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { builtinAdapters } from '@moide/adapters';
+import { composeFromTasks } from '../lib/compose-tasks.js';
 import type { TeamPlan, TeamPlanWorker } from '../lib/compose-tasks.js';
 
 /** Per-file inline cap + total prompt cap — the prompt travels as one argv
@@ -305,6 +306,24 @@ function runStreaming(
  * hardcoded binary path). Pure draft — nothing is created here. */
 export async function suggestTeam(opts: SuggestTeamOpts): Promise<TeamSuggestion> {
   const maxWorkers = clampWorkers(opts.maxWorkers);
+
+  if (opts.context.length === 1 && !isLink(opts.context[0])) {
+    const item = opts.context[0];
+    try {
+      const path = isAbsolute(item) ? item : join(opts.repoPath, item);
+      const text = await readFile(path, 'utf8');
+      const looksLikeTasks =
+        /tasks\.md$/i.test(item) || (text.match(/^#{1,4}\s*T\d+\b/gm)?.length ?? 0) >= 2;
+      if (looksLikeTasks) {
+        const plan = composeFromTasks(text, maxWorkers);
+        if (plan) {
+          opts.onProgress?.('deterministic', basename(item));
+          return plan;
+        }
+      }
+    } catch {}
+  }
+
   let binaryPath: string | null = null;
   for (const adapter of builtinAdapters) {
     if (adapter.id === 'shell') continue;
