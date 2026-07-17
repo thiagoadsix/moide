@@ -113,7 +113,7 @@ export class TeamManager {
     /** Adopt this existing workspace's worktree + branch instead of minting one
      * (spec team-adopt-workspace) — wins over `baseBranch` when both are set. */
     workspaceId?: string;
-    members: { name: string; role: TeamRole; front?: string; roleInstruction?: string }[];
+    members: { name: string; role: TeamRole; front?: string; roleInstruction?: string; ownedPaths?: string }[];
     cols: number;
     rows: number;
   }): Promise<TeamInfo> {
@@ -220,7 +220,7 @@ export class TeamManager {
       const memberSlug = uniqueSlug(slugBranch(memberName), (c) => usedMemberSlugs.has(c));
       usedMemberSlugs.add(memberSlug);
 
-      /** Resolved BEFORE spawning so a failed-to-start member still records the exact instruction it would have launched with — a later respawn reuses this text verbatim (TEAM-08 AC2). A wizard-edited `roleInstruction` launches verbatim in place of the rendered default; `ownedPaths` stays empty until auto-composition lands. */
+      /** Resolved BEFORE spawning so a failed-to-start member still records the exact instruction it would have launched with — a later respawn reuses this text verbatim (TEAM-08 AC2). A wizard-edited `roleInstruction` launches verbatim in place of the rendered default. */
       const renderedInstruction = member.roleInstruction?.trim()
         ? member.roleInstruction
         : renderInstruction(builtinRoleTemplates[member.role], {
@@ -230,7 +230,7 @@ export class TeamManager {
             name: memberName,
             nameSlug: memberSlug,
             front: member.front,
-            ownedPaths: '',
+            ownedPaths: member.ownedPaths ?? '',
           });
 
       let record: TeamMemberInfo;
@@ -264,6 +264,7 @@ export class TeamManager {
           slug: memberSlug,
           sessionId: session.id,
           front: member.front,
+          ownedPaths: member.ownedPaths,
           renderedInstruction,
           spawnStatus: 'running',
         };
@@ -280,6 +281,7 @@ export class TeamManager {
           slug: memberSlug,
           sessionId: '',
           front: member.front,
+          ownedPaths: member.ownedPaths,
           renderedInstruction,
           spawnStatus: 'failed-to-start',
         };
