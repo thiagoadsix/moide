@@ -149,6 +149,9 @@ export class SessionManager {
     /** Backend-native metadata tags (`@team`/`@role`/`@member` as tmux user
      * options); drivers with no native store ignore them. */
     tags?: Record<string, string>;
+    /** Extra per-session env merged into `sessionEnv` (e.g. a team member's gate
+     * identity `MOIDE_MEMBER_SLUG`/`MOIDE_GATES_DIR`). */
+    env?: Record<string, string>;
   }): Promise<SessionInfo> {
     const adapter = this.adapters.get(opts.adapterId);
     if (!adapter) {
@@ -177,6 +180,7 @@ export class SessionManager {
      * `SpawnOptions.sessionEnv` for the tmux `-e` vs pty merge contract. */
     const sessionEnv: Record<string, string> = {
       ...spec.env,
+      ...opts.env,
       MOIDE_SESSION_ID: id,
       MOIDE_STATUS_DIR: statusDir,
     };

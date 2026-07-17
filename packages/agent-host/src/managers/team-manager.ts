@@ -17,6 +17,7 @@ import {
   SENDTEXT_MAX_BYTES,
   writeJsonFile,
 } from '../lib/config.js';
+import { gatesDir } from '../lib/gates.js';
 import { builtinRoleTemplates, renderInstruction } from '../lib/role-templates.js';
 import type { SessionManager, Subscriber } from './session-manager.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -243,6 +244,10 @@ export class TeamManager {
           roleInstruction: renderedInstruction,
           backendSessionName: `${teamSlug}--${memberSlug}`,
           tags: { team: teamSlug, role: member.role, member: memberSlug },
+          env: {
+            MOIDE_MEMBER_SLUG: memberSlug,
+            MOIDE_GATES_DIR: gatesDir(workspace.worktreePath),
+          },
         });
         /** Broadcast (no request to reply to) — this is what puts the member's session in every client's list; the roster joins on `sessionId` against it. */
         this.broadcastAll({ type: 'session.created', requestId: randomUUID(), session });

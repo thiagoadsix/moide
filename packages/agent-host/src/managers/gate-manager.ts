@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GateInfo, GateKind, GateMemberState, ServerMessage, TeamInfo } from '@moide/protocol';
-import { ensureGatesDir, gatesDir, parseMarker, slugMember } from '../lib/gates.js';
+import { ensureGateHelper, ensureGatesDir, gatesDir, parseMarker, slugMember } from '../lib/gates.js';
 import { isDirty, mergeTeamBranch, refExists, resolveGitBinary } from '../lib/git.js';
 import { startGateWatcher } from '../watchers/gate-watcher.js';
 import type { SessionManager } from './session-manager.js';
@@ -84,6 +84,7 @@ export class GateManager {
     } else {
       dir = gatesDir(worktreePath);
       ensureGatesDir(worktreePath);
+      ensureGateHelper(worktreePath);
       const disposer = startGateWatcher(dir, (name) => this.onMarker(team.id, name));
       this.watchers.set(team.id, { disposer, gatesDir: dir });
     }

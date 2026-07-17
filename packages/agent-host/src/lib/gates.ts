@@ -32,6 +32,44 @@ export function ensureGatesDir(worktreePath: string): void {
   fs.mkdirSync(gatesDir(worktreePath), { recursive: true });
 }
 
+export function gateBinDir(worktreePath: string): string {
+  return path.join(worktreePath, '.moide', 'bin');
+}
+
+/**
+ * The provider-blind `.moide/bin/gate` helper: a POSIX-sh wrapper agents run
+ * (`gate done|approve|reject <slug>|plan`) so they never hand-type a marker
+ * path. It resolves the member slug + gates dir from the `MOIDE_MEMBER_SLUG` /
+ * `MOIDE_GATES_DIR` the daemon injects at launch (raw `echo` is the fallback the
+ * templates still show). Single-quoted lines keep shell `$vars` out of the JS
+ * template-literal interpolation.
+ */
+const GATE_HELPER = [
+  '#!/bin/sh',
+  'set -e',
+  'dir="${MOIDE_GATES_DIR:-.moide/gates}"',
+  'slug="${MOIDE_MEMBER_SLUG:-}"',
+  'mkdir -p "$dir"',
+  'case "$1" in',
+  '  done)',
+  '    [ -n "$slug" ] || { echo "gate: MOIDE_MEMBER_SLUG não definido" >&2; exit 1; }',
+  '    : > "$dir/build-$slug.done" ;;',
+  '  approve) : > "$dir/review.done" ;;',
+  '  reject)',
+  '    [ -n "$2" ] || { echo "gate: uso: gate reject <slug-do-worker>" >&2; exit 1; }',
+  '    : > "$dir/reject-$2" ;;',
+  '  plan) : > "$dir/plan.done" ;;',
+  '  *) echo "gate: uso: gate done|approve|reject <slug>|plan" >&2; exit 1 ;;',
+  'esac',
+  '',
+].join('\n');
+
+export function ensureGateHelper(worktreePath: string): void {
+  const dir = gateBinDir(worktreePath);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'gate'), GATE_HELPER, { mode: 0o755 });
+}
+
 export function buildMarker(memberName: string): string {
   return `build-${slugMember(memberName)}.done`;
 }
