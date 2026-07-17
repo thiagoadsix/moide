@@ -135,6 +135,36 @@ function armTranscript(target: string, name: string): void {
   }
 }
 
+/**
+ * Opt-in (`MOIDE_GATE_PANEDIED_HOOK=1`) latency accelerator: a per-session
+ * `pane-died` hook that drops the team's durable `failed-<slug>` marker the
+ * instant a member's program exits non-zero (with `remain-on-exit` on the pane
+ * dies but stays respawnable). The daemon's own exit path
+ * (`GateManager.onMemberExit`) remains the source of truth — this only lowers
+ * latency, needs the injected `MOIDE_MEMBER_SLUG`/`MOIDE_GATES_DIR`, and is a
+ * no-op without them. Best-effort: a hook failure must never break spawn.
+ */
+function armPaneDiedHook(nativeId: string, sessionEnv: Record<string, string>): void {
+  if (process.env.MOIDE_GATE_PANEDIED_HOOK !== '1') return;
+  const slug = sessionEnv.MOIDE_MEMBER_SLUG;
+  const dir = sessionEnv.MOIDE_GATES_DIR;
+  if (!slug || !dir) return;
+  const marker = `${dir}/failed-${slug}`;
+  if (!/^[A-Za-z0-9_\-./ ]+$/.test(marker)) {
+    console.error('[tmux] pane-died hook skipped — unsafe marker path:', marker);
+    return;
+  }
+  const hook = `run-shell -b 'test #{pane_dead_status} -ne 0 && : > "${marker}"'`;
+  try {
+    execFileSync('tmux', [...serverFlags(), 'set-hook', '-t', nativeId, 'pane-died', hook], {
+      timeout: 10_000,
+      env: CLIENT_ENV,
+    });
+  } catch (err) {
+    console.error('[tmux] pane-died hook arming failed:', nativeId, err);
+  }
+}
+
 function toBackendSession(name: string, client: pty.IPty, nativeId?: string): BackendSession {
   return {
     backendSessionId: name,
@@ -209,6 +239,7 @@ export const tmuxDriver: SessionBackendDriver = {
         env: CLIENT_ENV,
       });
     }
+    armPaneDiedHook(nativeId, sessionEnv);
     const client = attachClient(name, cols, rows);
     return toBackendSession(name, client, nativeId);
   },
