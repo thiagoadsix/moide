@@ -4,6 +4,7 @@ import type {
   AppSettings,
   GateKind,
   ProjectInfo,
+  RoleInstructionTemplates,
   SessionInfo,
   SetupScript,
   TeamInfo,
@@ -88,6 +89,10 @@ export interface CreateTeamOpts {
    * exclusive with `baseBranch`. */
   workspaceId?: string;
   members: CreateTeamMemberOpts[];
+  /** Team-level role-template override (base templates that still hold
+   * `{{vars}}`) — outranks the global Settings template, sits below a member's
+   * verbatim `roleInstruction`. */
+  roleInstructions?: RoleInstructionTemplates;
 }
 
 /** Same shape as `CreateWorkspaceResult` (the wizard waits on the daemon's
@@ -745,6 +750,7 @@ export default function App() {
       baseBranch: opts.baseBranch,
       workspaceId: opts.workspaceId,
       members: opts.members,
+      roleInstructions: opts.roleInstructions,
     });
     return promise;
   };

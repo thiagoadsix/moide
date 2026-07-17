@@ -15,11 +15,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import {
   APP_DIR_NAME,
-  builtinRoleTemplates,
   renderInstruction,
+  resolveRoleTemplate,
   slugBranch,
   type AppSettings,
   type ProjectInfo,
+  type RoleInstructionTemplates,
   type TeamInfo,
   type TeamRole,
   type WorkspaceInfo,
@@ -36,6 +37,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { generateRandomName } from '../../lib/random-name';
 import { cn, ignoreComboboxOutsideInteraction } from '../../lib/utils';
 import { cleanDaemonError, ERROR_TRANSLATION_KEYS } from '../Sidebar';
+import { RoleTemplatesEditor } from '../SettingsPanel/RoleTemplatesEditor';
 import { Lamp } from '../glyphs';
 import { Button } from '../ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible';
@@ -174,6 +176,7 @@ export function TeamWizard(props: Props) {
   const [source, setSource] = useState<'new' | 'existing'>('new');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
   const [members, setMembers] = useState<MemberDraft[]>(defaultMembers);
+  const [teamRoleOverrides, setTeamRoleOverrides] = useState<RoleInstructionTemplates>({});
   /** Member whose focus editor (task + instruction) currently replaces the
    * form view — `null` shows the form. */
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -209,6 +212,7 @@ export function TeamWizard(props: Props) {
     setSource('new');
     setSelectedWorkspaceId('');
     setMembers(defaultMembers());
+    setTeamRoleOverrides({});
     setEditingKey(null);
     setContextItems([]);
     setContextDraft('');
@@ -414,6 +418,9 @@ export function TeamWizard(props: Props) {
     setSubmitting(true);
     setSubmitError(null);
     setSubmitBranch(teamBranch);
+    const roleInstructions = Object.values(teamRoleOverrides).some((v) => v && v.trim())
+      ? teamRoleOverrides
+      : undefined;
     const result = await props.onCreateTeam({
       name: teamName.trim(),
       repoPath: repoPath.trim(),
@@ -426,6 +433,7 @@ export function TeamWizard(props: Props) {
         ownedPaths: m.ownedPaths.trim() || undefined,
         roleInstruction: m.instruction?.trim() ? m.instruction : undefined,
       })),
+      roleInstructions,
     });
     if (gen !== openGenRef.current) return;
     setSubmitting(false);
@@ -474,7 +482,7 @@ export function TeamWizard(props: Props) {
    * prefills the editable instruction field and the plan preview; an edited
    * value is sent verbatim instead. */
   const instructionFor = (m: MemberDraft): string =>
-    renderInstruction(builtinRoleTemplates[m.role], {
+    renderInstruction(resolveRoleTemplate(m.role, teamRoleOverrides, settings.roleInstructions), {
       team: teamName.trim(),
       workspace: worktreePath,
       branch: teamBranch,
@@ -483,6 +491,12 @@ export function TeamWizard(props: Props) {
       front: m.front.trim() || undefined,
       ownedPaths: m.ownedPaths,
     });
+
+  const effectiveGlobal: Record<TeamRole, string> = {
+    lead: resolveRoleTemplate('lead', undefined, settings.roleInstructions),
+    worker: resolveRoleTemplate('worker', undefined, settings.roleInstructions),
+    reviewer: resolveRoleTemplate('reviewer', undefined, settings.roleInstructions),
+  };
 
   const instructionPreview = (m: MemberDraft): string => {
     const firstLine = (m.instruction ?? instructionFor(m)).trim().split('\n')[0] ?? '';
@@ -1052,6 +1066,31 @@ export function TeamWizard(props: Props) {
             </div>
             <p className={hintClass}>{t('teams.wizard.members.hint')}</p>
           </div>
+
+          <Collapsible className="rounded-md border border-border bg-muted">
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className="group/roletpl flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left"
+              >
+                <span className={fieldLabelClass}>{t('teams.wizard.roleTemplates.label')}</span>
+                <ChevronDown
+                  size={13}
+                  className="ml-auto flex-none text-dim transition-transform duration-150 group-data-[state=open]/roletpl:rotate-180"
+                />
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <div className="flex min-w-0 flex-col gap-2 border-t border-border p-2.5">
+                <p className={hintClass}>{t('teams.wizard.roleTemplates.hint')}</p>
+                <RoleTemplatesEditor
+                  value={teamRoleOverrides}
+                  onChange={setTeamRoleOverrides}
+                  baseTemplates={effectiveGlobal}
+                />
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
 
           <Collapsible className="rounded-md border border-border bg-muted">
             <CollapsibleTrigger asChild>
