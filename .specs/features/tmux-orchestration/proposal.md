@@ -15,7 +15,8 @@ table here IN THE SAME commit. This file is where anyone answers: what exists, w
 | 1b · Adopt workspace | [`team-adopt-workspace/`](team-adopt-workspace/spec.md) | Team can run in an EXISTING workspace, not only a fresh `team/<slug>` — spec-driven: author specs in a worktree, run the team THERE (one branch, no merge phase) | 1 | ✅ Shipped 2026-07-16 ([tasks](team-adopt-workspace/tasks.md)) |
 | 2 · Observability | [`02-observability/`](02-observability/spec.md) | pipe-pane transcript watcher + activity/silence (waiting/working) + capture-pane thumbnail + drawer timeline | 1 | ✅ Shipped 2026-07-16 ([tasks](02-observability/tasks.md)) |
 | 3 · Control | [`03-control/`](03-control/spec.md) | send to one · broadcast · interrupt · respawn from the UI | 1, 2 (drawer/roster surfaces + settle) | ✅ Shipped 2026-07-16 ([tasks](03-control/tasks.md)) |
-| 4 · Coordination | [`04-coordination/`](04-coordination/spec.md) ([design](04-coordination/design.md) · [tasks](04-coordination/tasks.md)) | typed lifecycle gates on a **marker-file + `fs.watch`** substrate (daemon-owned truth on `TeamInfo.gates`, broadcast via `team.updated`; `wait-for`/`-CC` unused) + gate bar + reviewer flow (cyclic reject) + gated merge step | 1, 2 | 🚧 Implemented — typecheck+unit+build+boot green; pending real-agent e2e |
+| 4 · Coordination | [`04-coordination/`](04-coordination/spec.md) ([design](04-coordination/design.md) · [tasks](04-coordination/tasks.md)) | typed lifecycle gates on a **marker-file + `fs.watch`** substrate (daemon-owned truth on `TeamInfo.gates`, broadcast via `team.updated`; `wait-for`/`-CC` unused) + gate bar + reviewer flow (cyclic reject) + gated merge step | 1, 2 | 🚧 Implemented (scaffold, boot-green) — real-agent e2e + hardening tracked in [4b](04b-coordination-hardening/spec.md) |
+| 4b · Coordination hardening | [`04b-coordination-hardening/`](04b-coordination-hardening/spec.md) ([design](04b-coordination-hardening/design.md) · [tasks](04b-coordination-hardening/tasks.md)) | close the etapa-4 scaffold→real gap: **lead deadlocks the build gate** (lead is a build slot but its template never signals → merge never unblocks, fires on every team), slug-mismatch marker bug + de-dup collision (silent hang), single persisted member slug as the one identity, durable `failed-<slug>` marker (+ opt-in tmux `pane-died` accelerator), honest reviewer degradation on empty `ownedPaths`, `.moide/bin/gate` helper, reproducible real-agent e2e | 4 | 📝 Spec'd — awaiting review |
 | 5 · Auto-composition | `05-auto-composition/` | context sources → proposed team (deterministic tasks.md parse + planner one-shot, TeamPlan zod) | 1 | — |
 | 6 · Role settings | `06-role-settings/` | Settings → Times (3 global templates) + per-team override persisted on team record | 1 | — |
 
@@ -126,6 +127,15 @@ Rules that make it safe:
 > is already the poll-free live path. `wait-for` and control-mode `-CC` remain optional *off-host*
 > nudges only. See `04-coordination/design.md`. The bullets below are the original vision; the marker
 > substrate supersedes the `wait-for` mechanics.
+>
+> **Etapa 4b research update (tmux(1), this pass):** member failure gets a durable `failed-<slug>`
+> marker on the same substrate (etapa-4 kept it in-memory only, so a restart re-read a dead worker as
+> `waiting`). tmux `pane-died` — *"Run when the program running in a pane exits, but remain-on-exit is
+> on so the pane has not closed"* — matches our `remain-on-exit on` members exactly, so an opt-in
+> `set-hook pane-died 'run-shell -b …#{pane_dead_status}…'` writes that marker at death-time as a
+> latency accelerator; the daemon-written marker stays the provider-blind truth. `pane-exited` is NOT
+> used (it races the client-exit path). Note: the `plan` gate is **vacuously satisfied** until the real
+> plan→build hold lands with etapa 5. See `04b-coordination-hardening/design.md`.
 
 - `wait-for` channels for handoff barriers (planner → workers → reviewer).
 - Shared buffer / scratch file for artifacts (plus the shared worktree filesystem itself).
