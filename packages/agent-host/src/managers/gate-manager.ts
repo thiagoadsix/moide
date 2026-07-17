@@ -68,15 +68,11 @@ export class GateManager {
    * the initial set and re-registers the watcher (disposing any prior one).
    */
   registerTeam(team: TeamInfo): void {
-    // Rebuild the initial set from the current membership.
     const gates = this.buildInitialGates(team);
 
-    // Resolve the worktree (gates live under `<worktree>/.moide/gates/`). A
-    // missing workspace is not fatal: init the gates anyway, just skip watching.
     const worktreePath = this.workspaceManager.list().find((w) => w.id === team.workspaceId)
       ?.worktreePath;
 
-    // Replace any prior watcher for this team before installing a new one.
     this.watchers.get(team.id)?.disposer();
 
     let dir: string | null = null;
@@ -92,7 +88,6 @@ export class GateManager {
       this.watchers.set(team.id, { disposer, gatesDir: dir });
     }
 
-    // Persist + broadcast the initial gates (rides `team.updated`).
     this.teamManager.setGates(team.id, gates);
     this.syncOpenedAt(team.id, gates);
   }
@@ -108,16 +103,30 @@ export class GateManager {
     const parsed = parseMarker(markerName);
     if (!parsed) return;
 
-    // Work on a shallow-but-safe clone so a no-op never mutates the live record.
     const gates = team.gates.map((g) => ({ ...g, members: { ...g.members } }));
+
+    if (parsed.failed && parsed.member) {
+      if (!this.markerExists(teamId, markerName)) return;
+      let failedChanged = false;
+      for (const gate of gates) {
+        const slot = gate.members[parsed.member];
+        if (slot === undefined || slot === 'satisfied' || slot === 'forced' || slot === 'failed') {
+          continue;
+        }
+        gate.members[parsed.member] = 'failed';
+        failedChanged = true;
+      }
+      if (!failedChanged) return;
+      this.teamManager.setGates(teamId, gates);
+      this.syncOpenedAt(teamId, gates);
+      return;
+    }
+
     const build = gates.find((g) => g.kind === 'build');
     const review = gates.find((g) => g.kind === 'review');
     const plan = gates.find((g) => g.kind === 'plan');
-    // Captured from the persisted state (the clone starts equal) so T7 can fire
-    // the reviewer release ONLY on a real build open->satisfied transition.
     const buildStateBefore = build?.state;
-    // A reject marker consumed by a re-satisfied build, deleted after setGates.
-    let rejectToConsume: string | null = null;
+    const toConsume: string[] = [];
     let changed = false;
 
     switch (parsed.kind) {
@@ -130,17 +139,10 @@ export class GateManager {
       }
 
       case 'build': {
-        // `member` is a slug; the gate is keyed by the same slug (`slugMember`),
-        // so it round-trips. An unknown member slot is ignored.
         if (!build || !parsed.member || !(parsed.member in build.members)) break;
 
         if (parsed.reject) {
-          // Presence is truth: deleting a reject marker (T7 consume path) also
-          // fires the watcher, so ignore a reject whose file is already gone —
-          // otherwise consuming a reject would immediately reopen the gate again.
           if (!this.markerExists(teamId, markerName)) break;
-          // REOPEN: bounce this member's build back to `waiting`, reopen the
-          // build gate, AND re-park the reviewer(s) (the review must be re-earned).
           if (build.members[parsed.member] !== 'waiting') {
             build.members[parsed.member] = 'waiting';
             changed = true;
@@ -162,16 +164,15 @@ export class GateManager {
             }
           }
         } else {
-          // DONE: satisfy this member; the gate closes once every slot is done.
           if (build.members[parsed.member] !== 'satisfied') {
             build.members[parsed.member] = 'satisfied';
             changed = true;
           }
-          // If this member was previously rejected, the just-arrived build-done
-          // re-satisfies it — mark the stale `reject-<slug>` for deletion so a
-          // later `review.done` is no longer blocked by it (consumed post-commit).
           if (this.markerExists(teamId, `reject-${parsed.member}`)) {
-            rejectToConsume = `reject-${parsed.member}`;
+            toConsume.push(`reject-${parsed.member}`);
+          }
+          if (this.markerExists(teamId, `failed-${parsed.member}`)) {
+            toConsume.push(`failed-${parsed.member}`);
           }
           if (this.recomputeState(build.members) !== build.state) {
             build.state = allFulfilled(build.members) ? 'satisfied' : 'open';
@@ -182,8 +183,6 @@ export class GateManager {
       }
 
       case 'review': {
-        // A `review.done` is honored only when NO `reject-*` marker is pending
-        // on disk — a bounce outranks a stale approval.
         if (!review || this.hasRejectMarkers(teamId)) break;
         for (const key of Object.keys(review.members)) {
           if (review.members[key] !== 'satisfied') {
@@ -197,36 +196,25 @@ export class GateManager {
         }
         break;
       }
-
-      // `merge` is never satisfied by a marker (T9's merge action does it); an
-      // unknown/null parse never reaches here (guarded above).
     }
 
     if (!changed) return;
     this.teamManager.setGates(teamId, gates);
     this.syncOpenedAt(teamId, gates);
 
-    // T7 side-effects — run AFTER the state delta is persisted + broadcast.
-    // 1. Consume the stale reject marker a re-satisfied build just cleared.
-    if (rejectToConsume) this.unlinkMarker(teamId, rejectToConsume);
-    // 2. Release the reviewer(s) on a REAL build open->satisfied transition
-    //    (never on every build-done). The reopen-on-reject re-parks them (T6),
-    //    so this same path re-fires once the build goes green again.
+    for (const marker of toConsume) this.unlinkMarker(teamId, marker);
     if (build && buildStateBefore === 'open' && build.state === 'satisfied') {
       this.releaseReviewers(team);
     }
   }
 
-  // --- T8: stuck / failed handling ---------------------------------------
-
   /**
    * Maps a session exit to a `failed` slot on any gate still awaiting that
-   * member. Only a real, non-zero exit (`code != null && code !== 0`) fails a
-   * slot; a clean exit (0) or a killed/unknown code (null) is left untouched.
-   * A slot already `satisfied`/`forced` is never downgraded. Persists +
-   * broadcasts only on a real delta. A `failed` slot does NOT satisfy the gate
-   * (`allFulfilled` excludes it), so the gate stays `open`. Wired by T11 from
-   * the session-exit path.
+   * member AND writes a durable `failed-<slug>` marker so the failure survives a
+   * daemon restart (reconcile re-derives it from disk rather than reverting the
+   * slot to `waiting`). Only a real, non-zero exit fails a slot; a clean or
+   * killed exit is left untouched; a slot already `satisfied`/`forced` is never
+   * downgraded. Persists + broadcasts only on a real delta.
    */
   onMemberExit(teamId: string, sessionId: string, code: number | null): void {
     if (code == null || code === 0) return;
@@ -234,7 +222,9 @@ export class GateManager {
     if (!team) return;
     const member = team.members.find((m) => m.sessionId === sessionId);
     if (!member) return;
-    const key = slugMember(member.name);
+    const key = memberSlug(member);
+
+    this.writeFailedMarker(teamId, key);
 
     const gates = team.gates.map((g) => ({ ...g, members: { ...g.members } }));
     let changed = false;
@@ -275,8 +265,6 @@ export class GateManager {
     }
   }
 
-  // --- T9: merge + force -------------------------------------------------
-
   /**
    * Attempts to merge a team's branch into its base. Pure precondition
    * assembly + delegation to `mergeTeamBranch` (which itself never corrupts the
@@ -288,13 +276,11 @@ export class GateManager {
     const team = this.teamManager.getTeam(teamId);
     if (!team) return { ok: false, reason: 'team_not_found' };
 
-    // 1. review must be satisfied.
     const review = team.gates.find((g) => g.kind === 'review');
     if (!review || review.state !== 'satisfied') {
       return { ok: false, reason: 'review_not_satisfied' };
     }
 
-    // 2. no joined member session may be actively working.
     const sessions = this.sessionManager.list();
     const working = team.members.some((m) => {
       if (!m.sessionId) return false;
@@ -302,7 +288,6 @@ export class GateManager {
     });
     if (working) return { ok: false, reason: 'member_working' };
 
-    // 3. worktree resolves, clean, base reachable.
     const workspace = this.workspaceManager.list().find((w) => w.id === team.workspaceId);
     if (!workspace) return { ok: false, reason: 'workspace_not_found' };
     const bin = await resolveGitBinary();
@@ -314,12 +299,10 @@ export class GateManager {
       return { ok: false, reason: 'base_unreachable' };
     }
 
-    // 4. merge; pass a failure through verbatim.
     const result = await mergeTeamBranch(bin, workspace.repoPath, team.branch, team.baseBranch);
     if (!result.ok) return { ok: false, reason: result.reason };
 
     this.teamManager.setStatus(teamId, 'merged');
-    // Satisfy the `merge` gate on the (now status-updated) record.
     const merged = this.teamManager.getTeam(teamId);
     if (merged) {
       const gates = merged.gates.map((g) => ({ ...g, members: { ...g.members } }));
@@ -357,8 +340,6 @@ export class GateManager {
     this.teamManager.setGates(teamId, gates);
     this.syncOpenedAt(teamId, gates);
   }
-
-  // --- T10: reconcile ----------------------------------------------------
 
   /**
    * Rebuilds every live team's gate state from DISK on daemon boot. For an
@@ -409,14 +390,14 @@ export class GateManager {
    * - `review`: one `waiting` slot per reviewer; `open`, or vacuous `satisfied`
    *   when there is no reviewer.
    * - `merge`: no members, `open` (only the merge action satisfies it).
-   * Member slots are keyed by `slugMember(name)` so they round-trip with the
-   * marker filenames `parseMarker` yields.
+   * Member slots are keyed by the member's assigned `slug` (via `memberSlug`) so
+   * they round-trip with the marker filenames `parseMarker` yields.
    */
   private buildInitialGates(team: TeamInfo): GateInfo[] {
     const buildMembers: Record<string, GateMemberState> = {};
     const reviewMembers: Record<string, GateMemberState> = {};
     for (const member of team.members) {
-      const key = slugMember(member.name);
+      const key = memberSlug(member);
       if (member.role === 'reviewer') reviewMembers[key] = 'waiting';
       else buildMembers[key] = 'waiting';
     }
@@ -478,9 +459,20 @@ export class GateManager {
     if (!full) return;
     try {
       fs.unlinkSync(full);
-    } catch {
-      // best-effort: ENOENT (already gone) and races are non-fatal.
-    }
+    } catch {}
+  }
+
+  /**
+   * Writes the durable `failed-<slug>` marker into the team's gate dir (no-op
+   * when the team has no resolved dir). Best-effort — recording the failure must
+   * never throw out of the session-exit path.
+   */
+  private writeFailedMarker(teamId: string, slug: string): void {
+    const full = this.markerPath(teamId, `failed-${slug}`);
+    if (!full) return;
+    try {
+      fs.writeFileSync(full, '');
+    } catch {}
   }
 
   /**
@@ -497,27 +489,34 @@ export class GateManager {
   }
 
   /**
-   * The pt-BR reviewer-release instruction. Lists every non-reviewer member as
-   * a front (`<name>: <front or "(sem front)">`) and tells the reviewer to diff
-   * against the base branch per front, then approve or bounce via marker files.
-   * Per-path diffs are future work (once etapa 5 fills each member's ownedPaths).
+   * The pt-BR reviewer-release instruction. Lists every non-reviewer member as a
+   * front and, per member, the diff to run: `git diff -- <ownedPaths>` when that
+   * member has owned paths (etapa 5), otherwise the single branch diff with a
+   * note that per-front scoping is pending — never an empty `git diff --`. The
+   * bounce command uses the member's assigned slug.
    */
   private buildReviewerMessage(team: TeamInfo): string {
-    const fronts = team.members
-      .filter((m) => m.role !== 'reviewer')
+    const workers = team.members.filter((m) => m.role !== 'reviewer');
+    const anyPaths = workers.some((m) => m.ownedPaths?.trim());
+    const fronts = workers
       .map((m) => {
         const front = m.front?.trim() ? m.front.trim() : '(sem front)';
-        return `- ${m.name}: ${front}\n    bounce: echo > .moide/gates/reject-${slugMember(m.name)}`;
+        const paths = m.ownedPaths?.trim();
+        const diff = paths ? `git diff -- ${paths}` : 'git diff (diff único da branch)';
+        return `- ${m.name}: ${front}\n    revise: ${diff}\n    devolver: echo > .moide/gates/reject-${memberSlug(m)}`;
       })
       .join('\n');
+    const header = anyPaths
+      ? `Revise por frente contra a branch base "${team.baseBranch}":`
+      : `Revise o diff único da branch contra a base "${team.baseBranch}" — o recorte por frente (posse de paths) chega na etapa 5:`;
     return [
       '[moIDE] Build verde — todos os builds passaram. Hora do review.',
       '',
-      `Revise o \`git diff\` contra a branch base "${team.baseBranch}", um front por membro:`,
+      header,
       fronts,
       '',
       'Aprovar tudo: echo ok > .moide/gates/review.done',
-      'Rejeitar um membro (reabre o build dele): use o comando bounce acima.',
+      'Devolver uma frente reabre o build daquele worker (comando acima).',
     ].join('\n');
   }
 
@@ -542,8 +541,16 @@ export class GateManager {
   }
 }
 
-/** A member slot is "fulfilled" when it's `satisfied` or `forced` (T8 bypass);
+/** A member slot is "fulfilled" when it's `satisfied` or `forced`;
  * `waiting`/`failed` are outstanding. */
 function allFulfilled(members: Record<string, GateMemberState>): boolean {
   return Object.values(members).every((s) => s === 'satisfied' || s === 'forced');
+}
+
+/** The one gate identity for a member — the assigned `slug` persisted at team
+ * creation (de-duped), falling back to slugging the name for pre-4b records that
+ * never stored one. Slot keys, marker filenames, and `MOIDE_MEMBER_SLUG` all
+ * resolve to this same value. */
+function memberSlug(member: { slug?: string; name: string }): string {
+  return member.slug && member.slug.length > 0 ? member.slug : slugMember(member.name);
 }

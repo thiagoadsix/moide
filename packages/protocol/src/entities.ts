@@ -155,12 +155,23 @@ export const TeamMemberInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
   role: TeamRoleSchema,
+  /** The member's assigned slug — the de-duped `slugBranch(name)` fixed at team
+   * creation and used as the ONE gate identity: gate slot keys, the marker
+   * filenames the member writes, and the injected `MOIDE_MEMBER_SLUG` all resolve
+   * to this. `.default('')` so pre-4b persisted teams parse (the daemon falls
+   * back to slugging the name for those). */
+  slug: z.string().default(''),
   /** The moIDE session this member runs as — the join key into the normal
    * session list; everything live about the member is read from there. */
   sessionId: z.string(),
   /** The front/task text delivered as the member's first message after spawn
    * (best-effort, see TEAM-04) — `undefined` when the wizard left it blank. */
   front: z.string().optional(),
+  /** The member's owned paths (space-separated) — the front's disjoint file
+   * ownership. Populated by auto-composition (etapa 5); until then it is absent
+   * and the reviewer reviews the single branch diff. Consumed by the reviewer
+   * release for per-front `git diff -- <ownedPaths>`. */
+  ownedPaths: z.string().optional(),
   /** The role template rendered at spawn time, persisted VERBATIM: a
    * respawn-after-reconcile reuses this exact text, never a re-render from
    * current defaults (TEAM-08 AC2) — otherwise editing the global templates
