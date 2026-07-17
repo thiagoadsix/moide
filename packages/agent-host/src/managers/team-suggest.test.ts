@@ -81,4 +81,40 @@ describe('parseSuggestion', () => {
   it('throws a typed error when the reply carries no JSON at all', () => {
     expect(() => parseSuggestion('sorry, I cannot do that')).toThrowError(TeamSuggestError);
   });
+
+  it('round-trips a worker ownedPaths field', () => {
+    const result = parseSuggestion(
+      JSON.stringify({
+        workers: [{ name: 'host', front: 'own the daemon', ownedPaths: 'packages/agent-host/**' }],
+        lead: 'l',
+        reviewer: 'r',
+      }),
+    );
+    expect(result.workers[0].ownedPaths).toBe('packages/agent-host/**');
+  });
+
+  it('tolerates a mistyped ownedPaths, keeping the worker with ownedPaths undefined', () => {
+    const result = parseSuggestion(
+      JSON.stringify({
+        workers: [{ name: 'host', front: 'own the daemon', ownedPaths: 42 }],
+        lead: 'l',
+        reviewer: 'r',
+      }),
+    );
+    expect(result.workers).toHaveLength(1);
+    expect(result.workers[0].ownedPaths).toBeUndefined();
+  });
+
+  it('caps salvaged workers at an explicit maxWorkers', () => {
+    const result = parseSuggestion(
+      JSON.stringify({ workers: [1, 2, 3, 4].map(worker), lead: 'l', reviewer: 'r' }),
+      2,
+    );
+    expect(result.workers).toHaveLength(2);
+  });
+
+  it('tags the parsed suggestion source as planner', () => {
+    const result = parseSuggestion(JSON.stringify({ workers: [worker(1)], lead: 'l', reviewer: 'r' }));
+    expect(result.source).toBe('planner');
+  });
 });

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { builtinAdapters } from '@moide/adapters';
+import type { TeamPlan, TeamPlanWorker } from '../lib/compose-tasks.js';
 
 /** Per-file inline cap + total prompt cap — the prompt travels as one argv
  * entry, and macOS caps a single argument around 256KB. */
@@ -21,7 +22,13 @@ export class TeamSuggestError extends Error {
   }
 }
 
-const WorkerSchema = z.object({ name: z.string().min(1), front: z.string().min(1) });
+const WorkerSchema = z.object({
+  name: z.string().min(1),
+  front: z.string().min(1),
+  ownedPaths: z.string().optional().catch(undefined),
+  rationale: z.string().optional().catch(undefined),
+  taskRefs: z.array(z.string()).optional().catch(undefined),
+});
 
 /** `.catch()` everywhere: LLM output — a wrong-typed or missing field must
  * degrade to "that piece is absent", never reject the whole suggestion. */
@@ -31,11 +38,7 @@ const SuggestionShapeSchema = z.object({
   reviewer: z.string().catch(''),
 });
 
-export interface TeamSuggestion {
-  workers: z.infer<typeof WorkerSchema>[];
-  lead: string;
-  reviewer: string;
-}
+export type TeamSuggestion = TeamPlan;
 
 /** Summarized live step, forwarded to the client as `team.suggest.progress` —
  * `kind` is a stable slug the UI translates, `detail` interpolates into it. */
@@ -45,7 +48,13 @@ export interface SuggestTeamOpts {
   repoPath: string;
   context: string[];
   locale?: string;
+  maxWorkers?: number;
   onProgress?: SuggestProgress;
+}
+
+/** Clamp the worker cap to a sane range; default 5 when unset. */
+function clampWorkers(n: number | undefined): number {
+  return n == null ? 5 : Math.max(1, Math.min(8, Math.round(n)));
 }
 
 function isLink(item: string): boolean {
@@ -81,16 +90,17 @@ async function renderContext(
   return parts.join('\n');
 }
 
-function buildPrompt(contextBlock: string, locale?: string): string {
+function buildPrompt(contextBlock: string, locale: string | undefined, maxWorkers: number): string {
   const language = locale?.startsWith('pt') ? 'Brazilian Portuguese' : 'the same language as the context';
   return [
     'You are composing a team of terminal coding agents that will share one git worktree.',
     'Topology is fixed fan-out: one lead (orchestrator) coordinates and is the only committer, N workers execute in parallel and never commit, one reviewer reviews the diff.',
-    'From the context below, decide how many workers this job needs (1-6) and what each one should own.',
+    `From the context below, decide how many workers this job needs (1-${maxWorkers}) and what each one should own.`,
     'Respond with ONLY a JSON object, no prose, no code fences:',
-    '{"workers":[{"name":"<kebab-case-task-slug>","front":"<that worker\'s first task, one concrete paragraph naming the files/areas it owns>"}],"lead":"<the lead\'s opening briefing: the goal, how to split and coordinate the work, and any links to pass along>","reviewer":"<the reviewer\'s validation brief: a concrete checklist derived from the context — for each requirement/reference, what must be observable in the team\'s diff for it to count as actually applied>"}',
+    '{"workers":[{"name":"<kebab-case-task-slug>","front":"<that worker\'s first task, one concrete paragraph naming the files/areas it owns>","ownedPaths":"<space-separated files/globs this worker owns; MUST be disjoint from other workers>"}],"lead":"<the lead\'s opening briefing: the goal, how to split and coordinate the work, and any links to pass along>","reviewer":"<the reviewer\'s validation brief: a concrete checklist derived from the context — for each requirement/reference, what must be observable in the team\'s diff for it to count as actually applied>"}',
     'Rules: worker fronts must not overlap; fewer well-scoped workers beat many vague ones; links in the context cannot be opened here — mention them in the lead briefing for the team to consult.',
-    'Every "workers" item must carry BOTH "name" and "front" as non-empty strings — no other keys, no placeholder entries. Output strictly valid JSON (double quotes, no trailing commas, no comments).',
+    'Workers\' ownedPaths must not overlap.',
+    'Every "workers" item must carry "name", "front" and "ownedPaths" as non-empty strings — no placeholder entries. Output strictly valid JSON (double quotes, no trailing commas, no comments).',
     'The reviewer never edits code — its brief must name the context items (files, links, requirements) and the observable evidence to check for each.',
     `Write "front", "lead" and "reviewer" values in ${language}.`,
     'Do not browse or edit anything; answer from the context below.',
@@ -170,18 +180,18 @@ function extractJsonObject(text: string): string | null {
  * dropped (never fails the whole suggestion), missing lead/reviewer degrade
  * to empty strings; fails only when no valid worker survives or no JSON
  * object can be extracted at all. Exported for tests. */
-export function parseSuggestion(resultText: string): TeamSuggestion {
+export function parseSuggestion(resultText: string, maxWorkers = 6): TeamSuggestion {
   try {
     const json = extractJsonObject(resultText);
     if (!json) throw new Error('reply carried no JSON object');
     const shape = SuggestionShapeSchema.parse(JSON.parse(json));
-    const workers = shape.workers
+    const workers: TeamPlanWorker[] = shape.workers
       .map((w) => WorkerSchema.safeParse(w))
       .filter((r) => r.success)
       .map((r) => r.data)
-      .slice(0, 6);
+      .slice(0, maxWorkers);
     if (workers.length === 0) throw new Error('no valid worker entries');
-    return { workers, lead: shape.lead, reviewer: shape.reviewer };
+    return { workers, lead: shape.lead, reviewer: shape.reviewer, source: 'planner' };
   } catch (err) {
     throw new TeamSuggestError(
       'suggest_failed',
@@ -294,6 +304,7 @@ function runStreaming(
  * stream-json`, resolved through the adapter registry so this stays off any
  * hardcoded binary path). Pure draft — nothing is created here. */
 export async function suggestTeam(opts: SuggestTeamOpts): Promise<TeamSuggestion> {
+  const maxWorkers = clampWorkers(opts.maxWorkers);
   let binaryPath: string | null = null;
   for (const adapter of builtinAdapters) {
     if (adapter.id === 'shell') continue;
@@ -311,7 +322,7 @@ export async function suggestTeam(opts: SuggestTeamOpts): Promise<TeamSuggestion
   }
 
   const contextBlock = await renderContext(opts.repoPath, opts.context, opts.onProgress);
-  const prompt = buildPrompt(contextBlock, opts.locale);
+  const prompt = buildPrompt(contextBlock, opts.locale, maxWorkers);
   const resultText = await runStreaming(binaryPath, prompt, opts.repoPath, opts.onProgress);
-  return parseSuggestion(resultText);
+  return parseSuggestion(resultText, maxWorkers);
 }
