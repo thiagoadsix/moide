@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke": "tsx scripts/smoke.mjs",
-    "coord-e2e": "tsx scripts/coord-e2e.mjs"
+    "coord-e2e": "tsx scripts/coord-e2e.mjs",
+    "compose-e2e": "tsx scripts/compose-e2e.mjs"
   },
   "dependencies": {
     "@moide/adapters": "workspace:*",
