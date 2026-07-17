@@ -49,6 +49,9 @@ const en: Dict = {
   'settings.sessionHistory.label': 'Save session history',
   'settings.sessionHistory.hint':
     "Keeps each session's full terminal output in a local transcript file, preserved after the session is removed. Applies to sessions started from now on.",
+  'settings.teamComposition.maxWorkers.label': 'Max workers',
+  'settings.teamComposition.maxWorkers.hint':
+    'Cap on workers proposed by auto-composition (1–8).',
   'settings.git.defaultBaseBranch.label': 'Default base branch',
   'settings.git.defaultBaseBranch.hint': 'Used when creating a workspace without picking one.',
   'settings.git.defaultBaseBranch.placeholder': 'current branch',
@@ -253,6 +256,8 @@ const en: Dict = {
   'teams.wizard.context.suggest': 'Suggest agents',
   'teams.wizard.context.suggesting': 'Analyzing context…',
   'teams.wizard.context.applied': 'Suggestion applied — review the agents below.',
+  'teams.wizard.context.source.deterministic': 'from tasks.md',
+  'teams.wizard.context.source.planner': 'drafted by agent',
   'teams.wizard.context.progress.context': 'attaching {{detail}}',
   'teams.wizard.context.progress.started': 'agent started — reading the context',
   'teams.wizard.context.progress.reading': 'reading {{detail}}',
@@ -276,6 +281,11 @@ const en: Dict = {
     'e.g. implement the tmux driver — owns packages/agent-host/**',
   'teams.wizard.member.front.hint':
     "Delivered as this agent's first message right after spawn.",
+  'teams.wizard.member.ownedPaths.label': 'Owned paths',
+  'teams.wizard.member.ownedPaths.placeholder': 'files and folders this worker owns, space-separated',
+  'teams.wizard.member.ownedPaths.hint':
+    'Files and folders this worker is responsible for — space-separated.',
+  'teams.wizard.member.taskRefs.label': 'Tasks:',
   'teams.wizard.plan.toggle': 'Execution plan (read-only)',
   'teams.wizard.plan.hint': 'Exactly what will run — generated from the form above, not editable.',
   'teams.wizard.plan.workspaceSection': 'Workspace — 1 worktree, 1 branch, 1 diff',
@@ -471,6 +481,9 @@ const ptBR: Dict = {
   'settings.sessionHistory.label': 'Salvar histórico de sessões',
   'settings.sessionHistory.hint':
     'Mantém a saída completa do terminal de cada sessão em um arquivo local, preservado após a remoção da sessão. Vale para sessões iniciadas a partir de agora.',
+  'settings.teamComposition.maxWorkers.label': 'Máximo de workers',
+  'settings.teamComposition.maxWorkers.hint':
+    'Limite de workers propostos na auto-composição (1–8).',
   'settings.git.defaultBaseBranch.label': 'Branch base padrão',
   'settings.git.defaultBaseBranch.hint': 'Usada ao criar um workspace sem escolher uma.',
   'settings.git.defaultBaseBranch.placeholder': 'branch atual',
@@ -671,6 +684,8 @@ const ptBR: Dict = {
   'teams.wizard.context.suggest': 'Sugerir agentes',
   'teams.wizard.context.suggesting': 'Analisando contexto…',
   'teams.wizard.context.applied': 'Sugestão aplicada — revise os agentes abaixo.',
+  'teams.wizard.context.source.deterministic': 'do tasks.md',
+  'teams.wizard.context.source.planner': 'sugerido pelo agente',
   'teams.wizard.context.progress.context': 'anexando {{detail}}',
   'teams.wizard.context.progress.started': 'agente iniciado — lendo o contexto',
   'teams.wizard.context.progress.reading': 'lendo {{detail}}',
@@ -694,6 +709,11 @@ const ptBR: Dict = {
     'ex.: implementar o driver tmux — posse: packages/agent-host/**',
   'teams.wizard.member.front.hint':
     'Entregue como a primeira mensagem deste agente logo após o spawn.',
+  'teams.wizard.member.ownedPaths.label': 'Caminhos',
+  'teams.wizard.member.ownedPaths.placeholder': 'arquivos e pastas deste worker, separados por espaço',
+  'teams.wizard.member.ownedPaths.hint':
+    'Arquivos e pastas sob responsabilidade deste worker — separados por espaço.',
+  'teams.wizard.member.taskRefs.label': 'Tarefas:',
   'teams.wizard.plan.toggle': 'Plano de execução (somente leitura)',
   'teams.wizard.plan.hint':
     'Exatamente o que vai rodar — gerado do formulário acima, não editável.',

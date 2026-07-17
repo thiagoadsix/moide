@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Gauge, GitBranch, HelpCircle, Monitor, Moon, Settings as GeneralIcon, Sun, Terminal } from 'lucide-react';
 import type { AdapterInfo, AdapterLaunchOptions, AppSettings } from '@moide/protocol';
 import { Checkbox } from '../ui/checkbox';
+import { Input } from '../ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { ScrollArea } from '../ui/scroll-area';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -218,6 +219,28 @@ export function SettingsPanel({
                       onCheckedChange={(checked) =>
                         onUpdateSettings({ sessionHistory: { enabled: checked === true } })
                       }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="min-w-0">
+                      <span className={rowLabelClass}>{t('settings.teamComposition.maxWorkers.label')}</span>
+                      <span className={rowHintClass}>{t('settings.teamComposition.maxWorkers.hint')}</span>
+                    </div>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={8}
+                      className="h-7 w-16 flex-none text-[12px]"
+                      value={settings.teamComposition.maxWorkers}
+                      aria-label={t('settings.teamComposition.maxWorkers.label')}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.target.value, 10);
+                        if (Number.isNaN(parsed)) return;
+                        onUpdateSettings({
+                          teamComposition: { maxWorkers: Math.min(8, Math.max(1, parsed)) },
+                        });
+                      }}
                     />
                   </div>
 

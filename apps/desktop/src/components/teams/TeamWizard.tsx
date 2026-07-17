@@ -85,9 +85,14 @@ interface MemberDraft {
   name: string;
   role: TeamRole;
   front: string;
+  ownedPaths: string;
   /** Custom role instruction (system prompt) — `null` means "use the default
    * template", kept live-rendered so name/branch edits stay reflected. */
   instruction: string | null;
+  /** Auto-composition provenance shown read-only in the editor — why this
+   * worker exists and which drafted tasks it covers. */
+  rationale?: string;
+  taskRefs?: string[];
 }
 
 interface WizardError {
@@ -102,9 +107,9 @@ function isContextLink(item: string): boolean {
 
 function defaultMembers(): MemberDraft[] {
   return [
-    { key: crypto.randomUUID(), name: 'orchestrator', role: 'lead', front: '', instruction: null },
-    { key: crypto.randomUUID(), name: 'worker-1', role: 'worker', front: '', instruction: null },
-    { key: crypto.randomUUID(), name: 'reviewer', role: 'reviewer', front: '', instruction: null },
+    { key: crypto.randomUUID(), name: 'orchestrator', role: 'lead', front: '', ownedPaths: '', instruction: null },
+    { key: crypto.randomUUID(), name: 'worker-1', role: 'worker', front: '', ownedPaths: '', instruction: null },
+    { key: crypto.randomUUID(), name: 'reviewer', role: 'reviewer', front: '', ownedPaths: '', instruction: null },
   ];
 }
 
@@ -176,6 +181,9 @@ export function TeamWizard(props: Props) {
   const [contextDraft, setContextDraft] = useState('');
   const [suggesting, setSuggesting] = useState(false);
   const [suggestionApplied, setSuggestionApplied] = useState(false);
+  /** Which tier drafted the applied composition — badges the roster as read
+   * from tasks.md (`deterministic`) or drafted by an agent (`planner`). */
+  const [suggestionSource, setSuggestionSource] = useState<'deterministic' | 'planner' | null>(null);
   const [suggestError, setSuggestError] = useState<WizardError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   /** Branch frozen at submit time — the live `teamBranch` preview cannot find
@@ -206,6 +214,7 @@ export function TeamWizard(props: Props) {
     setContextDraft('');
     setSuggesting(false);
     setSuggestionApplied(false);
+    setSuggestionSource(null);
     setSuggestError(null);
     setSubmitting(false);
     setSubmitBranch(null);
@@ -246,6 +255,10 @@ export function TeamWizard(props: Props) {
 
   const setMemberFront = (key: string, front: string) => {
     setMembers((prev) => prev.map((m) => (m.key === key ? { ...m, front } : m)));
+  };
+
+  const setMemberOwnedPaths = (key: string, ownedPaths: string) => {
+    setMembers((prev) => prev.map((m) => (m.key === key ? { ...m, ownedPaths } : m)));
   };
 
   const setMemberInstruction = (key: string, instruction: string | null) => {
@@ -311,6 +324,7 @@ export function TeamWizard(props: Props) {
     setSuggesting(true);
     setSuggestError(null);
     setSuggestionApplied(false);
+    setSuggestionSource(null);
     const result = await props.onSuggestTeam({
       repoPath: repoPath.trim(),
       context: contextItems,
@@ -324,7 +338,10 @@ export function TeamWizard(props: Props) {
         name: slugBranch(w.name).slice(0, 60) || `worker-${i + 1}`,
         role: 'worker' as const,
         front: w.front,
+        ownedPaths: w.ownedPaths ?? '',
         instruction: null,
+        rationale: w.rationale,
+        taskRefs: w.taskRefs,
       }));
       setMembers((prev) => {
         const lead = prev.find((m) => m.role === 'lead');
@@ -338,6 +355,7 @@ export function TeamWizard(props: Props) {
         ];
       });
       setSuggestionApplied(true);
+      setSuggestionSource(result.source ?? 'planner');
     } else {
       setSuggestError({
         code: result.ok ? 'suggest_failed' : (result.code ?? null),
@@ -355,6 +373,7 @@ export function TeamWizard(props: Props) {
         name: `worker-${n}`,
         role: 'worker',
         front: '',
+        ownedPaths: '',
         instruction: null,
       };
       const at = prev.findIndex((m) => m.role === 'reviewer');
@@ -404,6 +423,7 @@ export function TeamWizard(props: Props) {
         name: m.name.trim(),
         role: m.role,
         front: frontWithContext(m),
+        ownedPaths: m.ownedPaths.trim() || undefined,
         roleInstruction: m.instruction?.trim() ? m.instruction : undefined,
       })),
     });
@@ -461,7 +481,7 @@ export function TeamWizard(props: Props) {
       name: m.name.trim(),
       nameSlug: slugBranch(m.name.trim()),
       front: m.front.trim() || undefined,
-      ownedPaths: '',
+      ownedPaths: m.ownedPaths,
     });
 
   const instructionPreview = (m: MemberDraft): string => {
@@ -564,6 +584,28 @@ export function TeamWizard(props: Props) {
                   spellCheck={false}
                 />
                 <p className={hintClass}>{t('teams.wizard.member.front.hint')}</p>
+              </div>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label htmlFor="member-owned-paths" className={fieldLabelClass}>
+                  {t('teams.wizard.member.ownedPaths.label')}
+                </Label>
+                <Textarea
+                  id="member-owned-paths"
+                  className={cn(editorFieldClass, 'min-h-16')}
+                  value={editing.ownedPaths}
+                  onChange={(e) => setMemberOwnedPaths(editing.key, e.target.value)}
+                  placeholder={t('teams.wizard.member.ownedPaths.placeholder')}
+                  spellCheck={false}
+                />
+                <p className={hintClass}>{t('teams.wizard.member.ownedPaths.hint')}</p>
+                {editing.rationale || (editing.taskRefs && editing.taskRefs.length > 0) ? (
+                  <p className={hintClass}>
+                    {editing.rationale ?? ''}
+                    {editing.taskRefs && editing.taskRefs.length > 0
+                      ? `${editing.rationale ? ' · ' : ''}${t('teams.wizard.member.taskRefs.label')} ${editing.taskRefs.join(', ')}`
+                      : ''}
+                  </p>
+                ) : null}
               </div>
               <div className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -854,6 +896,11 @@ export function TeamWizard(props: Props) {
               {suggestionApplied && !suggesting ? (
                 <span role="status" className="min-w-0 truncate text-[11px] text-muted-foreground">
                   {t('teams.wizard.context.applied')}
+                </span>
+              ) : null}
+              {suggestionSource && !suggesting ? (
+                <span className="flex-none rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {t(`teams.wizard.context.source.${suggestionSource}`)}
                 </span>
               ) : null}
             </div>

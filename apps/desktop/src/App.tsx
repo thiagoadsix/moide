@@ -73,6 +73,9 @@ export interface CreateTeamMemberOpts {
   /** Wizard-edited role instruction (system prompt) — launches verbatim in
    * place of the daemon-rendered default template when present. */
   roleInstruction?: string;
+  /** Space-separated paths this member owns — threaded into the role
+   * instruction and the reviewer's per-front diff. */
+  ownedPaths?: string;
 }
 
 export interface CreateTeamOpts {
@@ -119,11 +122,14 @@ export interface SuggestTeamProgress {
  * `team.suggestion` (ok, with the draft) or a typed `error`. */
 export interface SuggestTeamResult {
   ok: boolean;
-  workers?: { name: string; front: string }[];
+  workers?: { name: string; front: string; ownedPaths?: string; rationale?: string; taskRefs?: string[] }[];
   lead?: string;
   /** Validation brief for the reviewer — the checks against the supplied
    * context that must hold for the work to count as applied. */
   reviewer?: string;
+  /** Which tier drafted the composition — `deterministic` reads tasks.md
+   * fronts verbatim, `planner` had an agent draft them. */
+  source?: 'deterministic' | 'planner';
   code?: string;
   message?: string;
   params?: Record<string, string>;
@@ -516,7 +522,13 @@ export default function App() {
           const resolve = pendingTeamSuggests.current.get(msg.requestId);
           if (resolve) {
             pendingTeamSuggests.current.delete(msg.requestId);
-            resolve({ ok: true, workers: msg.workers, lead: msg.lead, reviewer: msg.reviewer });
+            resolve({
+              ok: true,
+              workers: msg.workers,
+              lead: msg.lead,
+              reviewer: msg.reviewer,
+              source: msg.source,
+            });
           }
           break;
         }
