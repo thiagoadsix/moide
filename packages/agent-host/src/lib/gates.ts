@@ -32,8 +32,6 @@ export function ensureGatesDir(worktreePath: string): void {
   fs.mkdirSync(gatesDir(worktreePath), { recursive: true });
 }
 
-// --- marker builders (return bare filenames, not paths) ---
-
 export function buildMarker(memberName: string): string {
   return `build-${slugMember(memberName)}.done`;
 }
@@ -46,6 +44,10 @@ export function rejectMarker(memberName: string): string {
   return `reject-${slugMember(memberName)}`;
 }
 
+export function failedMarker(memberName: string): string {
+  return `failed-${slugMember(memberName)}`;
+}
+
 export function planMarker(): string {
   return 'plan.done';
 }
@@ -54,20 +56,22 @@ export function planMarker(): string {
  * Total + reversible parse of a marker filename to the gate action it
  * represents. Unknown/garbage → `null` (never throws).
  *
- * Result shape (T6/GateManager acts on this):
- *   { kind: GateKind; member?: string; reject?: boolean }
+ * Result shape (GateManager acts on this):
+ *   { kind: GateKind; member?: string; reject?: boolean; failed?: boolean }
  * - `build-<slug>.done` → { kind: 'build', member: <slug> }
  * - `review.done`       → { kind: 'review' }
  * - `reject-<slug>`     → { kind: 'build', member: <slug>, reject: true }
+ * - `failed-<slug>`     → { kind: 'build', member: <slug>, failed: true }
  * - `plan.done`         → { kind: 'plan' }
  *
- * NOTE: reject maps to the BUILD gate (it reopens that member's build slot),
- * distinguished from a build-done by the `reject: true` flag — NOT a separate
- * kind. `member` is a slug; join back to a human name via your own map.
+ * NOTE: reject and failed both map to the BUILD gate (a member's build slot),
+ * distinguished from a build-done and from each other by the `reject`/`failed`
+ * flag — NOT separate kinds. `member` is a slug; join back to a human name via
+ * your own map.
  */
 export function parseMarker(
   filename: string,
-): { kind: GateKind; member?: string; reject?: boolean } | null {
+): { kind: GateKind; member?: string; reject?: boolean; failed?: boolean } | null {
   if (filename === reviewMarker()) return { kind: 'review' };
   if (filename === planMarker()) return { kind: 'plan' };
 
@@ -80,6 +84,12 @@ export function parseMarker(
   if (filename.startsWith('reject-')) {
     const member = filename.slice('reject-'.length);
     if (member.length > 0) return { kind: 'build', member, reject: true };
+    return null;
+  }
+
+  if (filename.startsWith('failed-')) {
+    const member = filename.slice('failed-'.length);
+    if (member.length > 0) return { kind: 'build', member, failed: true };
     return null;
   }
 
