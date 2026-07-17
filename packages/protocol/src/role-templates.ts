@@ -12,7 +12,7 @@
  * pane `$TMUX` resolves the private socket) — never `-L <socket>`.
  */
 
-import type { TeamRole } from './entities.js';
+import type { RoleInstructionTemplates, TeamRole } from './entities.js';
 
 export const leadRoleTemplate = `# Papel: lead (orchestrator) — time {{team}}
 Você é {{name}}. Coordena o time no worktree compartilhado {{workspace}} (branch {{branch}}).
@@ -58,4 +58,21 @@ export function renderInstruction(
   return template.replace(/\{\{(\w+)\}\}/g, (placeholder, key: string) =>
     Object.prototype.hasOwnProperty.call(vars, key) ? (vars[key] ?? '') : placeholder,
   );
+}
+
+/** Resolve the base role template by precedence: a non-blank per-team override
+ * wins over a non-blank global (Settings) template, which wins over the built-in.
+ * Blank/whitespace at a tier falls through — it never blanks the instruction. The
+ * chosen string is returned VERBATIM (untrimmed) to preserve template fidelity;
+ * variable substitution is a separate step (`renderInstruction`). */
+export function resolveRoleTemplate(
+  role: TeamRole,
+  perTeam?: RoleInstructionTemplates,
+  global?: RoleInstructionTemplates,
+): string {
+  const teamVal = perTeam?.[role];
+  if (teamVal && teamVal.trim()) return teamVal;
+  const globalVal = global?.[role];
+  if (globalVal && globalVal.trim()) return globalVal;
+  return builtinRoleTemplates[role];
 }
