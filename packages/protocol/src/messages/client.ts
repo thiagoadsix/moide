@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { AppSettingsSchema, GateKindSchema, TeamRoleSchema } from '../entities.js';
+import {
+  AppSettingsSchema,
+  GateKindSchema,
+  RoleInstructionTemplatesSchema,
+  TeamRoleSchema,
+} from '../entities.js';
 
 /** Client -> Daemon. */
 export const ClientMessageSchema = z.discriminatedUnion('type', [
@@ -185,6 +190,13 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
         ownedPaths: z.string().optional(),
       })
     ),
+    /** Team-level role-template override (lead/worker/reviewer), captured from
+     * the wizard's per-team editor. Distinct from each member's verbatim
+     * `roleInstruction` above: this is a BASE TEMPLATE (still holds `{{vars}}`)
+     * the daemon renders, and it outranks the global Settings template but sits
+     * below a member's verbatim override. `.optional()` — omitted when the user
+     * customized nothing. */
+    roleInstructions: RoleInstructionTemplatesSchema.optional(),
   }),
   z.object({ type: z.literal('team.list'), requestId: z.string() }),
   /** Removes an ENDED team's record (typed error `team_active` otherwise) and
