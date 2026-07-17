@@ -373,6 +373,7 @@ async function handle(
         repoPath: msg.repoPath,
         context: msg.context,
         locale: msg.locale,
+        maxWorkers: settingsManager.get().teamComposition.maxWorkers,
         onProgress: (kind, detail) =>
           send({ type: 'team.suggest.progress', requestId: msg.requestId, kind, detail }),
       });

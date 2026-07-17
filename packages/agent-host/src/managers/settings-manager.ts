@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS: AppSettings = {
    * this field still parses to the same effective value. */
   backendPreference: 'auto',
   sessionHistory: { enabled: false },
+  teamComposition: { maxWorkers: 5 },
 };
 
 /**

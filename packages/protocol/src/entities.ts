@@ -414,6 +414,11 @@ export const AppSettingsSchema = z.object({
    * daemon-side tee — the UI never needs to know which. `.default(...)` keeps
    * older `settings.json` parseable. */
   sessionHistory: SessionHistorySettingsSchema.default({ enabled: false }),
+  /** Auto-composition tuning. `maxWorkers` caps the worker fronts a drafted
+   * team plan proposes (deterministic tier merges the smallest fronts; the
+   * planner bounds its prompt). `.default(...)` keeps older `settings.json`
+   * parseable. */
+  teamComposition: z.object({ maxWorkers: z.number() }).default({ maxWorkers: 5 }),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
