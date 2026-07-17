@@ -8,6 +8,12 @@ import type { SessionManager } from './session-manager.js';
 import type { TeamManager } from './team-manager.js';
 import type { WorkspaceManager } from './workspace-manager.js';
 
+/** Sent to each worker when the lead satisfies the plan gate (`gate plan`). The
+ * workers wait for this per their role template — the payload of the plan→build
+ * hold. Re-sent on reconcile when `plan.done` is already on disk; a duplicate
+ * "start now" is harmless. */
+const PLAN_RELEASED_MESSAGE = '▶ Plano liberado pelo lead — comece agora a trabalhar na sua frente.';
+
 /**
  * Owns the coordination-gate state machine for every active team. The substrate
  * is marker files under `<worktree>/.moide/gates/` (see `lib/gates.ts`) watched
@@ -127,12 +133,14 @@ export class GateManager {
     const review = gates.find((g) => g.kind === 'review');
     const plan = gates.find((g) => g.kind === 'plan');
     const buildStateBefore = build?.state;
+    const planStateBefore = plan?.state;
     const toConsume: string[] = [];
     let changed = false;
 
     switch (parsed.kind) {
       case 'plan': {
         if (plan && plan.state !== 'satisfied') {
+          for (const key of Object.keys(plan.members)) plan.members[key] = 'satisfied';
           plan.state = 'satisfied';
           changed = true;
         }
@@ -206,6 +214,9 @@ export class GateManager {
     for (const marker of toConsume) this.unlinkMarker(teamId, marker);
     if (build && buildStateBefore === 'open' && build.state === 'satisfied') {
       this.releaseReviewers(team);
+    }
+    if (plan && planStateBefore === 'open' && plan.state === 'satisfied') {
+      this.releaseWorkers(team);
     }
   }
 
@@ -385,7 +396,9 @@ export class GateManager {
 
   /**
    * The initial 4-gate set for a fresh team:
-   * - `plan`: vacuously `satisfied` this etapa, no members.
+   * - `plan`: born `open` holding the lead's one slot when the team has workers
+   *   (the lead releases them via `gate plan`, which fires `releaseWorkers`);
+   *   vacuously `satisfied` with no members when there are no workers to hold.
    * - `build`: one `waiting` slot per non-reviewer member; `open`, or vacuous
    *   `satisfied` when there are no build members.
    * - `review`: one `waiting` slot per reviewer; `open`, or vacuous `satisfied`
@@ -397,13 +410,25 @@ export class GateManager {
   private buildInitialGates(team: TeamInfo): GateInfo[] {
     const buildMembers: Record<string, GateMemberState> = {};
     const reviewMembers: Record<string, GateMemberState> = {};
+    let leadSlug: string | undefined;
+    let workerCount = 0;
     for (const member of team.members) {
       const key = memberSlug(member);
       if (member.role === 'reviewer') reviewMembers[key] = 'waiting';
       else buildMembers[key] = 'waiting';
+      if (member.role === 'lead') leadSlug = key;
+      if (member.role === 'worker') workerCount += 1;
     }
+    const planMembers: Record<string, GateMemberState> =
+      workerCount > 0 && leadSlug ? { [leadSlug]: 'waiting' } : {};
     return [
-      { kind: 'plan', state: 'satisfied', members: {}, stuck: false, timeoutMs: 0 },
+      {
+        kind: 'plan',
+        state: Object.keys(planMembers).length === 0 ? 'satisfied' : 'open',
+        members: planMembers,
+        stuck: false,
+        timeoutMs: 0,
+      },
       {
         kind: 'build',
         state: Object.keys(buildMembers).length === 0 ? 'satisfied' : 'open',
@@ -486,6 +511,16 @@ export class GateManager {
     for (const member of team.members) {
       if (member.role !== 'reviewer' || !member.sessionId) continue;
       void this.sessionManager.sendText(member.sessionId, message).catch(() => {});
+    }
+  }
+
+  /** Notifies every worker that the lead released the plan gate — the behavioral
+   * half of the plan→build hold (workers wait for it per their role template).
+   * Mirrors `releaseReviewers`; fire-and-forget, tolerant of a dead session. */
+  private releaseWorkers(team: TeamInfo): void {
+    for (const member of team.members) {
+      if (member.role !== 'worker' || !member.sessionId) continue;
+      void this.sessionManager.sendText(member.sessionId, PLAN_RELEASED_MESSAGE).catch(() => {});
     }
   }
 
