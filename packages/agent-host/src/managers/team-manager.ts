@@ -227,6 +227,7 @@ export class TeamManager {
             workspace: workspace.worktreePath,
             branch,
             name: memberName,
+            nameSlug: memberSlug,
             front: member.front,
             ownedPaths: '',
           });

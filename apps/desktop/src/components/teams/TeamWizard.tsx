@@ -459,6 +459,7 @@ export function TeamWizard(props: Props) {
       workspace: worktreePath,
       branch: teamBranch,
       name: m.name.trim(),
+      nameSlug: slugBranch(m.name.trim()),
       front: m.front.trim() || undefined,
       ownedPaths: '',
     });
